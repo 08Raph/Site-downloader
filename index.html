@@ -1,0 +1,93 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline Site Saver</title>
+<style>
+:root{--bg:#e8eef2;--ink:#132a3a;--box:#fff;--go:#0b6e69;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#10202b;--ink:#e3eef4;--box:#182e3d;--go:#27a59d;color-scheme:dark}}
+body{margin:auto;max-width:46rem;padding:1.5rem;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+label{display:block;margin:.8rem 0}input{display:block;width:100%;box-sizing:border-box;padding:.6rem;font:inherit;background:var(--box);color:var(--ink);border:1px solid var(--ink)}
+button{font:inherit;padding:.5rem 1rem;margin:0 .5rem .5rem 0;border:2px solid var(--go);background:var(--go);color:#fff;cursor:pointer}button:disabled{opacity:.4}
+progress{width:100%;height:1.5rem;accent-color:var(--go)}pre{height:18rem;overflow:auto;background:var(--box);padding:.8rem;white-space:pre-wrap;word-break:break-all;font-size:13px}
+</style></head><body>
+<h1>Offline Site Saver</h1>
+<p>Saves a site to a folder on your computer, closest pages first. Needs Chrome or Edge on a computer. Only sites that allow browser access (CORS), or sites on the same address as this page, can be saved.</p>
+<label>Website<input id="url" placeholder="example.com"></label>
+<label>Max GB<input id="gb" type="number" value="25" min="0.001" step="any"></label>
+<button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button>
+<p id="status" role="status">Choose an empty folder to start.</p><progress id="bar" value="0" max="1"></progress><pre id="log"></pre>
+<script>
+const $=id=>document.getElementById(id);let dir,ctl,busy=false,stopped=false;
+const log=t=>{const l=$('log');l.textContent=(l.textContent+t+'\n').slice(-30000);l.scrollTop=l.scrollHeight};
+const hash=s=>{let a=2166136261,b=5381;for(const c of s){a=Math.imul(a^c.charCodeAt(0),16777619);b=Math.imul(b,33)^c.charCodeAt(0)}return (a>>>0).toString(36)+(b>>>0).toString(36)};
+const EXT={'text/html':'html','text/css':'css','text/javascript':'js','application/javascript':'js','image/jpeg':'jpg','image/png':'png','image/gif':'gif','image/webp':'webp','image/svg+xml':'svg','video/mp4':'mp4','video/webm':'webm','audio/mpeg':'mp3'};
+const FILE=/\.(jpe?g|png|gif|webp|avif|svg|ico|mp4|webm|mov|m4v|mp3|wav|ogg|pdf|zip)$/i;
+function css(s,base,fn){return s.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)\3/gi,(m,q,a,q2,b)=>a?`url("${link(a,base,'asset',fn)}")`:`@import "${link(b,base,'asset',fn)}"`)}
+function link(v,base,kind,fn){v=v.trim();if(!v||/^(#|data:|mailto:|tel:|javascript:|blob:)/i.test(v))return v;try{const u=new URL(v,base);if(!/^https?:$/.test(u.protocol))return v;const h=u.hash;u.hash='';const n=fn(u.href,kind);return n?n+h:u.href+h}catch{return v}}
+function page(text,base,fn){
+ const d=new DOMParser().parseFromString(text,'text/html'),all=s=>d.querySelectorAll(s);
+ const b=d.querySelector('base[href]');if(b)base=new URL(b.getAttribute('href'),base).href;
+ all('base,meta[charset],meta[http-equiv]').forEach(e=>e.remove());
+ all('img,source,video,audio,iframe').forEach(e=>{for(const[to,from]of[['src',['data-src','data-lazy-src','data-original']],['srcset',['data-srcset','data-lazy-srcset']],['poster',['data-poster']]])for(const f of from)if(e.hasAttribute(f)){e.setAttribute(to,e.getAttribute(f));e.removeAttribute(f)}});
+ all('video').forEach(e=>e.controls=true);
+ all('[integrity],[crossorigin]').forEach(e=>{e.removeAttribute('integrity');e.removeAttribute('crossorigin')});
+ all('a[href],area[href],link[href],[src],[poster],[srcset]').forEach(e=>{
+  const tag=e.localName;if(tag==='link'&&!/stylesheet|icon|preload/i.test(e.rel))return;
+  for(const a of['href','src','poster']){const v=e.getAttribute(a);if(v===null)continue;
+   let kind=['a','area','iframe'].includes(tag)?'page':'asset';try{if(FILE.test(new URL(v,base).pathname))kind='asset'}catch{}
+   e.setAttribute(a,link(v,base,kind,fn))}
+  const s=e.getAttribute('srcset');if(s)e.setAttribute('srcset',s.split(/,\s+|,(?=https?:|\/)/).map(i=>{const[u,...r]=i.trim().split(/\s+/);return[link(u,base,'asset',fn),...r].join(' ')}).join(', '))});
+ all('style').forEach(e=>e.textContent=css(e.textContent,base,fn));
+ all('[style]').forEach(e=>e.setAttribute('style',css(e.getAttribute('style'),base,fn)));
+ const m=d.createElement('meta');m.setAttribute('charset','utf-8');d.head.prepend(m);
+ return (d.doctype?'<!doctype html>\n':'')+d.documentElement.outerHTML}
+const rules={};
+async function allowed(url){const u=new URL(url);
+ if(!(u.origin in rules)){const list=[];try{const r=await fetch(u.origin+'/robots.txt',{signal:ctl.signal,credentials:'omit'});if(r.ok){let on=false,last=false;
+  for(const line of (await r.text()).split('\n')){const[k,...rest]=line.split('#')[0].split(':'),key=k.trim().toLowerCase(),v=rest.join(':').trim();
+   if(key==='user-agent'){on=(last&&on)||v==='*';last=true;continue}last=false;
+   if(on&&v&&(key==='allow'||key==='disallow'))list.push({ok:key==='allow',n:v.length,re:new RegExp('^'+v.replace(/[.+?^{}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*'))})}}}catch{}rules[u.origin]=list}
+ const hit=rules[u.origin].filter(r=>r.re.test(u.pathname+u.search)).sort((a,b)=>b.n-a.n||b.ok-a.ok)[0];return !hit||hit.ok}
+async function write(folder,name,data){const w=await(await folder.getFileHandle(name,{create:true})).createWritable();await w.write(data);await w.close()}
+async function crawl(start,limit){
+ const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(),seen=new Set([start]),texts=[];
+ let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host;
+ while(todo.length&&!stopped&&total<limit){
+  todo.sort((a,b)=>a.depth-b.depth||a.isPage-b.isPage);const job=todo.shift(),{url,depth}=job;let name,w;
+  try{
+   if(!await allowed(url)){log('Blocked by robots.txt: '+url);continue}
+   const r=await fetch(url,{signal:ctl.signal,credentials:'omit'});
+   if(!r.ok){log(`Failed (${r.status}): ${url}`);continue}
+   const final=r.url.split('#')[0];if(url===start)host=new URL(final).host;else if(job.isPage&&new URL(final).host!==host)continue;
+   const header=r.headers.get('content-type')||'',type=header.split(';')[0].trim().toLowerCase();
+   if(total+Number(r.headers.get('content-length')||0)>limit){log('Skipped (over limit): '+url);await r.body?.cancel();continue}
+   const old=new URL(final).pathname.match(FILE);name=hash(final)+'.'+(EXT[type]||(old?old[1]:'bin'));
+   w=await(await files.getFileHandle(name,{create:true})).createWritable();
+   let got=0;const chunks=[],isText=type==='text/html'||type==='text/css',reader=r.body.getReader();
+   for(;;){const{done,value}=await reader.read();if(done)break;got+=value.length;
+    if(total+got>limit){await reader.cancel();throw new Error('over limit')}
+    await w.write(value);if(isText)chunks.push(value);$('status').textContent=`${((total+got)/1e9).toFixed(3)} GB, ${count} files saved`;$('bar').value=(total+got)/limit}
+   await w.close();w=null;total+=got;count++;saved.set(url,name);saved.set(final,name);log(`Saved (${depth} clicks away): ${url}`);
+   if(isText){let dec;try{dec=new TextDecoder(header.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8')}catch{dec=new TextDecoder()}
+    const text=dec.decode(await new Blob(chunks).arrayBuffer());texts.push({name,final,type,text});
+    const found=(u,kind)=>{const isPage=kind==='page'?1:0;if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0})}};
+    type==='text/css'?css(text,final,found):page(text,final,found)}
+  }catch(e){
+   if(w)await w.abort().catch(()=>{});if(name&&![...saved.values()].includes(name))await files.removeEntry(name).catch(()=>{});
+   if(stopped)break;
+   if(e.message==='over limit')log('Skipped (over limit): '+url);
+   else if(++job.tries<3)todo.push(job);
+   else log(`Failed: ${url} (${e.name==='TypeError'?'the site blocked browser access, or the connection failed':e.message})`)}
+ }
+ $('status').textContent='Fixing links...';
+ for(const t of texts){const fn=u=>saved.get(u);await write(files,t.name,t.type==='text/css'?css(t.text,t.final,fn):page(t.text,t.final,fn))}
+ if(saved.has(start))await write(dir,'START_HERE.html',`<meta http-equiv="refresh" content="0;url=files/${saved.get(start)}">`);
+ $('status').textContent=saved.has(start)?`Done: ${count} files, ${(total/1e9).toFixed(3)} GB. Open START_HERE.html in your folder.`:'Nothing saved. See the messages below.'}
+$('pick').onclick=async()=>{if(!window.showDirectoryPicker){$('status').textContent='Use Chrome or Edge on a computer.';return}
+ try{dir=await showDirectoryPicker({mode:'readwrite'});$('status').textContent='Folder: '+dir.name}catch{}};
+$('go').onclick=async()=>{if(busy)return;let url=$('url').value.trim();const limit=Number($('gb').value)*1e9;
+ if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
+ try{url=new URL(url).href.split('#')[0];if(!dir||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number, and choose a folder.';return}
+ busy=true;stopped=false;ctl=new AbortController();$('log').textContent='';$('bar').value=0;$('go').disabled=$('pick').disabled=true;$('stop').disabled=false;
+ try{await crawl(url,limit)}catch(e){$('status').textContent='Could not save: '+e.message}
+ busy=false;$('go').disabled=$('pick').disabled=false;$('stop').disabled=true};
+$('stop').onclick=()=>{stopped=true;ctl.abort()};
+onbeforeunload=e=>{if(busy)e.preventDefault()};
+</script></body></html>
