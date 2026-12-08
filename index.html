@@ -134,14 +134,14 @@ async function crawl(start,limit){
  if(challenged)log('Note: this tool cannot pass a human check by itself. If you pass the check in your own browser, copy the cf_clearance cookie value and your browser user agent into the two fields above, use a relay, and try again. Many sites tie that cookie to your IP address, which a relay does not share, so it may still be refused.')
 $('pick').onclick=async()=>{if(!window.showDirectoryPicker){$('status').textContent='Use Chrome or Edge on a computer.';return}
  try{dir=await showDirectoryPicker({mode:'readwrite'});$('status').textContent='Folder: '+dir.name}catch{}};
-const forget=()=>{try{localStorage.removeItem('relay')}catch{}};
-try{$('private').checked=localStorage.getItem('private')!=='off';if($('private').checked)forget();else $('relay').value=localStorage.getItem('relay')||''}catch{}
+const forget=()=>{try{for(const k of['relay','url','gb'])localStorage.removeItem(k)}catch{}};
+try{$('private').checked=localStorage.getItem('private')!=='off';if($('private').checked)forget();else{$('relay').value=localStorage.getItem('relay')||'';$('url').value=localStorage.getItem('url')||'';if(localStorage.getItem('gb'))$('gb').value=localStorage.getItem('gb')}}catch{}
 $('private').onchange=()=>{const on=$('private').checked;try{localStorage.setItem('private',on?'on':'off')}catch{}if(on){forget();$('log').textContent=''}};
 $('erase').onclick=async()=>{if(busy){$('status').textContent='Press Stop first.';return}
  if(!confirm('Delete ALL saved sites and app settings?'))return;
  forget();try{localStorage.removeItem('private')}catch{}for(const id of['url','relay','cookie','ua'])$(id).value='';$('log').textContent='';$('bar').value=0;dir=undefined;
  try{for(const k of await sites())await caches.delete(k);showSaved();$('status').textContent='Erased. Files saved to a computer folder are still there.'}catch{$('status').textContent='Could not erase the saved site.'}};
-$('go').onclick=async()=>{if(busy)return;if($('private').checked)forget();else try{localStorage.setItem('relay',$('relay').value.trim())}catch{}let url=$('url').value.trim();const limit=Number($('gb').value)*1e9;
+$('go').onclick=async()=>{if(busy)return;if($('private').checked)forget();else try{localStorage.setItem('relay',$('relay').value.trim());localStorage.setItem('url',$('url').value.trim());localStorage.setItem('gb',$('gb').value)}catch{}let url=$('url').value.trim();const limit=Number($('gb').value)*1e9;
  if(inBrowser&&limit>MAX*1e9){$('status').textContent=`On iPad, use ${MAX} GB or less.`;return}
  if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
  try{url=new URL(url).href.split('#')[0];if((!dir&&!inBrowser)||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number, and choose a folder.';return}
@@ -153,7 +153,7 @@ $('go').onclick=async()=>{if(busy)return;if($('private').checked)forget();else t
    if(await caches.match(at(current,'START_HERE.html'))){await setMeta(current,meta);$('status').textContent+=' It is in the Saved tab.'}else await caches.delete('saved-'+current)}}catch(e){$('status').textContent='Could not save: '+e.message}
  busy=false;$('go').disabled=$('pick').disabled=false;$('stop').disabled=true};
 $('stop').onclick=()=>{stopped=true;ctl.abort()};
-if(inBrowser){$('pick').hidden=true;$('gb').value=0.5;
+if(inBrowser){$('pick').hidden=true;try{if(!localStorage.getItem('gb'))$('gb').value=0.5}catch{$('gb').value=0.5}
  if('serviceWorker' in navigator&&window.caches){navigator.serviceWorker.register('sw.js').catch(e=>$('status').textContent='Offline mode failed: '+e.message);
   $('status').textContent='Ready.';caches.delete('saved-site')}
  else{$('go').disabled=true;$('status').textContent='This browser cannot save sites. Open the page in Safari, not in private mode.'}}
