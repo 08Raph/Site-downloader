@@ -24,7 +24,7 @@ progress{width:100%;height:1.5rem;accent-color:var(--go)}pre{height:18rem;overfl
 <ol><li>Tap <b>Copy bookmark code</b> below.</li><li>Bookmark this page in Safari (Share &gt; Add Bookmark). Then edit that bookmark and replace its address with the copied code.</li><li>Open the protected site in Safari and pass the check.</li><li>Tap the bookmark (address bar &gt; Favorites). Wait until it says Ready, tap <b>Send</b>. This app opens and finishes the save.</li></ol>
 <p>Pictures hosted on other domains need the relay address above, or they stay online-only. The code is below too, in case copying is blocked.</p>
 <button id="copyBm">Copy bookmark code</button><textarea id="bmText" readonly rows="3" style="width:100%;box-sizing:border-box;font-size:12px"></textarea></details>
-<button id="erase">Erase app data</button><button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button>
+<button id="testRelay">Test relay</button><button id="erase">Erase app data</button><button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button>
 <p id="status" role="status">Choose an empty folder to start.</p><progress id="bar" value="0" max="1"></progress><pre id="log"></pre>
 </section>
 <script>
@@ -60,7 +60,10 @@ async function get(url){const relay=$('relay').value.trim(),opt={signal:ctl.sign
  let u;try{u=new URL(relay)}catch{throw new Error('the relay address is not a valid web address (it must start with https://)')}u.searchParams.set('url',url);
  const c=$('cookie').value.trim(),a=$('ua').value.trim();
  if((c||a)&&cookieHosts.has(new URL(url).hostname)){opt.headers={};if(c)opt.headers['X-Cookie']=c;if(a)opt.headers['X-UA']=a}
- let r;try{r=await fetch(u,opt)}catch(e){if(e.name==='AbortError')throw e;throw new Error('the relay is not answering. Check the relay address, and that your Cloudflare worker has the latest worker.js code deployed (open the relay address with &url=https://example.com in Safari to test)')}
+ let r;try{r=await fetch(u,opt)}catch(e){if(e.name==='AbortError')throw e;
+  let up=false;try{await fetch(u,{mode:'no-cors',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:ctl.signal});up=true}catch{}
+  if(ctl.signal.aborted)throw e;
+  throw new Error(up?'the relay is reachable but does not send the permission headers this app needs. Your Cloudflare worker is running old or default code, or it crashed. Open it, paste the whole worker.js, set KEY, press Deploy (see Observability > Logs for crashes)':'the relay cannot be reached at all. Check that the address is your workers.dev address, starts with https:// and has ?key=, that the worker is enabled, and your connection')}
  if(r.status===403&&!r.headers.get('x-final-url'))throw new Error('wrong relay password');return r}
 async function archived(url){
  const a=await get('https://archive.org/wayback/available?url='+encodeURIComponent(url));if(!a.ok)return null;
@@ -171,6 +174,10 @@ $('go').onclick=async()=>{if(busy)return;if($('private').checked)forget();else s
   if(inBrowser){for(const r of await(await caches.open('saved-'+current)).keys())meta.bytes+=(await(await caches.match(r,{cacheName:'saved-'+current})).blob()).size;
    if(await caches.match(at(current,'START_HERE.html'))){await setMeta(current,meta);$('status').textContent+=' It is in the Saved tab.'}else await caches.delete('saved-'+current)}}catch(e){$('status').textContent='Could not save: '+e.message}
  busy=false;$('go').disabled=$('pick').disabled=false;$('stop').disabled=true};
+$('testRelay').onclick=async()=>{if(!$('relay').value.trim()){$('status').textContent='Type your relay address first.';return}
+ ctl=new AbortController();$('status').textContent='Testing the relay...';
+ try{const r=await get('https://example.com/'),t=await r.text();$('status').textContent=r.ok&&/Example Domain/i.test(t)?'The relay works.':`The relay answered, but with status ${r.status}. Open the relay address with &url=https://example.com in Safari to see what it says.`}
+ catch(e){$('status').textContent='Relay test failed: '+e.message}};
 $('stop').onclick=()=>{stopped=true;ctl.abort()};
 if(inBrowser){$('pick').hidden=true;try{if(!localStorage.getItem('gb'))$('gb').value=0.5}catch{$('gb').value=0.5}
  if('serviceWorker' in navigator&&window.caches){navigator.serviceWorker.register('sw.js').catch(e=>$('status').textContent='Offline mode failed: '+e.message);
