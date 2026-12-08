@@ -8,13 +8,17 @@ button{min-height:44px;font:inherit;padding:.5rem 1rem;margin:0 .5rem .5rem 0;bo
 progress{width:100%;height:1.5rem;accent-color:var(--go)}pre{height:18rem;overflow:auto;background:var(--box);padding:.8rem;white-space:pre-wrap;word-break:break-all;font-size:13px}
 </style></head><body>
 <h1>Offline Site Saver</h1>
+<p><button id="tabGet">Download</button><button id="tabSaved">Saved</button></p>
+<section id="savedView" hidden><h2>Saved sites</h2><ul id="list"></ul></section>
+<section id="getView">
 <p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser, up to 1 GB, with its scripts turned off. Without a relay, many sites block the download.</p>
 <label>Website<input id="url" placeholder="example.com"></label>
 <label>Relay address (needed for most websites)<input id="relay" placeholder="https://name.workers.dev/?key=your-password" autocapitalize="off" autocorrect="off"></label>
 <label>Max GB<input id="gb" type="number" value="25" min="0.001" step="any"></label>
 <p><label><input type="checkbox" id="private" checked style="display:inline;width:auto"> Private mode: don't remember my relay address or keep messages</label></p>
-<button id="erase">Erase app data</button><button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button><button id="open" hidden>Open saved site</button>
+<button id="erase">Erase app data</button><button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button>
 <p id="status" role="status">Choose an empty folder to start.</p><progress id="bar" value="0" max="1"></progress><pre id="log"></pre>
+</section>
 <script>
 const $=id=>document.getElementById(id);let dir,ctl,busy=false,stopped=false;
 const log=t=>{if($('private').checked)t=t.replace(/https?:\/\/\S+/g,'[address hidden]');const l=$('log');l.textContent=(l.textContent+t+'\n').slice(-30000);l.scrollTop=l.scrollHeight};
@@ -53,14 +57,36 @@ async function allowed(url){const u=new URL(url);
  const hit=rules[u.origin].filter(r=>r.re.test(u.pathname+u.search)).sort((a,b)=>b.n-a.n||b.ok-a.ok)[0];return !hit||hit.ok}
 async function write(folder,name,data){const w=await(await folder.getFileHandle(name,{create:true})).createWritable();await w.write(data);await w.close()}
 const inBrowser=!window.showDirectoryPicker,MAX=1;
-async function browserFolder(){
- await caches.delete('saved-site');const cache=await caches.open('saved-site');
+async function browserFolder(id){
+ const cache=await caches.open('saved-'+id);
  const make=prefix=>({getDirectoryHandle:async n=>make(prefix+n+'/'),
   removeEntry:async n=>cache.delete(new URL(prefix+n,location.href).href),
   getFileHandle:async n=>({createWritable:async()=>{let parts=[];return{write:async d=>parts.push(d),abort:async()=>{parts=[]},
    close:async()=>{const ext=n.split('.').pop(),type=Object.keys(EXT).find(k=>EXT[k]===ext)||({mov:'video/quicktime',m4v:'video/mp4',avif:'image/avif',pdf:'application/pdf'})[ext]||'application/octet-stream';
     await cache.put(new URL(prefix+n,location.href).href,new Response(new Blob(parts),{headers:{'Content-Type':type+(ext==='html'||ext==='css'?';charset=utf-8':'')}}));parts=[]}}}})});
- return make('saved/')}
+ return make(`saved/${id}/`)}
+const at=(id,file)=>new URL(`saved/${id}/${file}`,location.href).href;
+const setMeta=async(id,m)=>(await caches.open('saved-'+id)).put(at(id,'meta.json'),new Response(JSON.stringify(m)));
+const sites=async()=>(await window.caches?.keys()||[]).filter(k=>k.startsWith('saved-'));
+let current;
+async function showSaved(){
+ const list=$('list');list.textContent='';
+ if(!inBrowser){list.textContent='On this computer, downloads are in the folder you chose.';return}
+ for(const key of (await sites()).reverse()){
+  const id=key.slice(6),hit=await caches.match(at(id,'meta.json'),{cacheName:key});if(!hit){await caches.delete(key);continue}
+  const m=await hit.json(),ready=!!await caches.match(at(id,'START_HERE.html'),{cacheName:key});
+  const li=document.createElement('li'),p=document.createElement('p');
+  p.textContent=`${m.url} (${new Date(m.date).toLocaleDateString()}${ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:', not finished'})`;li.append(p);
+  const button=(text,run)=>{const b=document.createElement('button');b.textContent=text;b.onclick=run;li.append(b)};
+  if(ready)button('Look offline',()=>{if(busy)$('savedView').querySelector('h2').textContent='Wait for the download to finish';else location.href=at(id,'START_HERE.html')});
+  button('Delete',async()=>{if(busy&&id===current){alert('Press Stop first.');return}
+   if(!confirm('Delete this saved site? This cannot be undone.\n\n'+m.url))return;
+   await caches.delete(key);$('log').textContent='';$('url').value='';if(!busy){$('status').textContent='Deleted.';$('bar').value=0}showSaved()});
+  list.append(li)}
+ if(!list.children.length)list.textContent='Nothing saved yet.'}
+const tab=saved=>{$('savedView').hidden=!saved;$('getView').hidden=saved;if(saved)showSaved()};
+$('tabGet').onclick=()=>tab(false);$('tabSaved').onclick=()=>tab(true);
+addEventListener('pageshow',()=>{if(!$('savedView').hidden)showSaved()});
 async function crawl(start,limit){
  const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(),seen=new Set([start]),texts=[];
  let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host;
@@ -95,28 +121,30 @@ async function crawl(start,limit){
  $('status').textContent='Fixing links...';
  for(const t of texts){const fn=u=>saved.get(u);await write(files,t.name,t.type==='text/css'?css(t.text,t.final,fn):page(t.text,t.final,fn))}
  if(saved.has(start))await write(dir,'START_HERE.html',`<meta http-equiv="refresh" content="0;url=files/${saved.get(start)}">`);
- $('status').textContent=saved.has(start)?`Done: ${count} files, ${(total/1e9).toFixed(3)} GB. ${inBrowser?'Tap Open saved site.':'Open START_HERE.html in your folder.'}`:'Nothing saved. See the messages below.'}
+ $('status').textContent=saved.has(start)?`Done: ${count} files, ${(total/1e9).toFixed(3)} GB. ${inBrowser?'':'Open START_HERE.html in your folder.'}`:'Nothing saved. See the messages below.'}
 $('pick').onclick=async()=>{if(!window.showDirectoryPicker){$('status').textContent='Use Chrome or Edge on a computer.';return}
  try{dir=await showDirectoryPicker({mode:'readwrite'});$('status').textContent='Folder: '+dir.name}catch{}};
 const forget=()=>{try{localStorage.removeItem('relay')}catch{}};
 try{$('private').checked=localStorage.getItem('private')!=='off';if($('private').checked)forget();else $('relay').value=localStorage.getItem('relay')||''}catch{}
 $('private').onchange=()=>{const on=$('private').checked;try{localStorage.setItem('private',on?'on':'off')}catch{}if(on){forget();$('log').textContent=''}};
 $('erase').onclick=async()=>{if(busy){$('status').textContent='Press Stop first.';return}
- forget();for(const id of['url','relay'])$(id).value='';$('log').textContent='';$('bar').value=0;$('open').hidden=true;dir=undefined;
- try{await window.caches?.delete('saved-site');$('status').textContent='Erased. Files saved to a computer folder are still there.'}catch{$('status').textContent='Could not erase the saved site.'}};
+ if(!confirm('Delete ALL saved sites and app settings?'))return;
+ forget();try{localStorage.removeItem('private')}catch{}for(const id of['url','relay'])$(id).value='';$('log').textContent='';$('bar').value=0;dir=undefined;
+ try{for(const k of await sites())await caches.delete(k);showSaved();$('status').textContent='Erased. Files saved to a computer folder are still there.'}catch{$('status').textContent='Could not erase the saved site.'}};
 $('go').onclick=async()=>{if(busy)return;if($('private').checked)forget();else try{localStorage.setItem('relay',$('relay').value.trim())}catch{}let url=$('url').value.trim();const limit=Number($('gb').value)*1e9;
  if(inBrowser&&limit>MAX*1e9){$('status').textContent=`On iPad, use ${MAX} GB or less.`;return}
  if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
  try{url=new URL(url).href.split('#')[0];if((!dir&&!inBrowser)||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number, and choose a folder.';return}
  busy=true;stopped=false;ctl=new AbortController();$('log').textContent='';$('bar').value=0;$('go').disabled=$('pick').disabled=true;$('stop').disabled=false;
- $('open').hidden=true;
- try{if(inBrowser){await navigator.storage?.persist?.();dir=await browserFolder()}await crawl(url,limit);$('open').hidden=!inBrowser}catch(e){$('status').textContent='Could not save: '+e.message}
+ try{let meta;if(inBrowser){await navigator.storage?.persist?.();current=Date.now().toString(36);meta={url,date:Date.now(),bytes:0};dir=await browserFolder(current);await setMeta(current,meta)}
+  await crawl(url,limit);
+  if(inBrowser){for(const r of await(await caches.open('saved-'+current)).keys())meta.bytes+=(await(await caches.match(r,{cacheName:'saved-'+current})).blob()).size;
+   if(await caches.match(at(current,'START_HERE.html'))){await setMeta(current,meta);$('status').textContent+=' It is in the Saved tab.'}else await caches.delete('saved-'+current)}}catch(e){$('status').textContent='Could not save: '+e.message}
  busy=false;$('go').disabled=$('pick').disabled=false;$('stop').disabled=true};
 $('stop').onclick=()=>{stopped=true;ctl.abort()};
-$('open').onclick=()=>location.href='saved/START_HERE.html';
 if(inBrowser){$('pick').hidden=true;$('gb').value=0.5;
  if('serviceWorker' in navigator&&window.caches){navigator.serviceWorker.register('sw.js').catch(e=>$('status').textContent='Offline mode failed: '+e.message);
-  $('status').textContent='Ready.';caches.match(new URL('saved/START_HERE.html',location.href).href).then(h=>$('open').hidden=!h)}
+  $('status').textContent='Ready.';caches.delete('saved-site')}
  else{$('go').disabled=true;$('status').textContent='This browser cannot save sites. Open the page in Safari, not in private mode.'}}
 onbeforeunload=e=>{if(busy)e.preventDefault()};
 </script></body></html>
