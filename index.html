@@ -1,17 +1,17 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline Site Saver</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><title>Offline Site Saver</title>
 <style>
 :root{--bg:#e8eef2;--ink:#132a3a;--box:#fff;--go:#0b6e69;color-scheme:light}
 @media(prefers-color-scheme:dark){:root{--bg:#10202b;--ink:#e3eef4;--box:#182e3d;--go:#27a59d;color-scheme:dark}}
 body{margin:auto;max-width:46rem;padding:1.5rem;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
 label{display:block;margin:.8rem 0}input{display:block;width:100%;box-sizing:border-box;padding:.6rem;font:inherit;background:var(--box);color:var(--ink);border:1px solid var(--ink)}
-button{font:inherit;padding:.5rem 1rem;margin:0 .5rem .5rem 0;border:2px solid var(--go);background:var(--go);color:#fff;cursor:pointer}button:disabled{opacity:.4}
+button{min-height:44px;font:inherit;padding:.5rem 1rem;margin:0 .5rem .5rem 0;border:2px solid var(--go);background:var(--go);color:#fff;cursor:pointer}button:disabled{opacity:.4}
 progress{width:100%;height:1.5rem;accent-color:var(--go)}pre{height:18rem;overflow:auto;background:var(--box);padding:.8rem;white-space:pre-wrap;word-break:break-all;font-size:13px}
 </style></head><body>
 <h1>Offline Site Saver</h1>
-<p>Saves a site to a folder on your computer, closest pages first. Needs Chrome or Edge on a computer. Only sites that allow browser access (CORS), or sites on the same address as this page, can be saved.</p>
+<p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser, up to 1 GB, with its scripts turned off. Only sites that allow browser access (CORS), or sites on the same address as this page, can be saved.</p>
 <label>Website<input id="url" placeholder="example.com"></label>
 <label>Max GB<input id="gb" type="number" value="25" min="0.001" step="any"></label>
-<button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button>
+<button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button><button id="open" hidden>Open saved site</button>
 <p id="status" role="status">Choose an empty folder to start.</p><progress id="bar" value="0" max="1"></progress><pre id="log"></pre>
 <script>
 const $=id=>document.getElementById(id);let dir,ctl,busy=false,stopped=false;
@@ -46,6 +46,15 @@ async function allowed(url){const u=new URL(url);
    if(on&&v&&(key==='allow'||key==='disallow'))list.push({ok:key==='allow',n:v.length,re:new RegExp('^'+v.replace(/[.+?^{}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*'))})}}}catch{}rules[u.origin]=list}
  const hit=rules[u.origin].filter(r=>r.re.test(u.pathname+u.search)).sort((a,b)=>b.n-a.n||b.ok-a.ok)[0];return !hit||hit.ok}
 async function write(folder,name,data){const w=await(await folder.getFileHandle(name,{create:true})).createWritable();await w.write(data);await w.close()}
+const inBrowser=!window.showDirectoryPicker,MAX=1;
+async function browserFolder(){
+ await caches.delete('saved-site');const cache=await caches.open('saved-site');
+ const make=prefix=>({getDirectoryHandle:async n=>make(prefix+n+'/'),
+  removeEntry:async n=>cache.delete(new URL(prefix+n,location.href).href),
+  getFileHandle:async n=>({createWritable:async()=>{let parts=[];return{write:async d=>parts.push(d),abort:async()=>{parts=[]},
+   close:async()=>{const ext=n.split('.').pop(),type=Object.keys(EXT).find(k=>EXT[k]===ext)||({mov:'video/quicktime',m4v:'video/mp4',avif:'image/avif',pdf:'application/pdf'})[ext]||'application/octet-stream';
+    await cache.put(new URL(prefix+n,location.href).href,new Response(new Blob(parts),{headers:{'Content-Type':type+(ext==='html'||ext==='css'?';charset=utf-8':'')}}));parts=[]}}}})});
+ return make('saved/')}
 async function crawl(start,limit){
  const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(),seen=new Set([start]),texts=[];
  let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host;
@@ -79,15 +88,22 @@ async function crawl(start,limit){
  $('status').textContent='Fixing links...';
  for(const t of texts){const fn=u=>saved.get(u);await write(files,t.name,t.type==='text/css'?css(t.text,t.final,fn):page(t.text,t.final,fn))}
  if(saved.has(start))await write(dir,'START_HERE.html',`<meta http-equiv="refresh" content="0;url=files/${saved.get(start)}">`);
- $('status').textContent=saved.has(start)?`Done: ${count} files, ${(total/1e9).toFixed(3)} GB. Open START_HERE.html in your folder.`:'Nothing saved. See the messages below.'}
+ $('status').textContent=saved.has(start)?`Done: ${count} files, ${(total/1e9).toFixed(3)} GB. ${inBrowser?'Tap Open saved site.':'Open START_HERE.html in your folder.'}`:'Nothing saved. See the messages below.'}
 $('pick').onclick=async()=>{if(!window.showDirectoryPicker){$('status').textContent='Use Chrome or Edge on a computer.';return}
  try{dir=await showDirectoryPicker({mode:'readwrite'});$('status').textContent='Folder: '+dir.name}catch{}};
 $('go').onclick=async()=>{if(busy)return;let url=$('url').value.trim();const limit=Number($('gb').value)*1e9;
+ if(inBrowser&&limit>MAX*1e9){$('status').textContent=`On iPad, use ${MAX} GB or less.`;return}
  if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
- try{url=new URL(url).href.split('#')[0];if(!dir||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number, and choose a folder.';return}
+ try{url=new URL(url).href.split('#')[0];if((!dir&&!inBrowser)||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number, and choose a folder.';return}
  busy=true;stopped=false;ctl=new AbortController();$('log').textContent='';$('bar').value=0;$('go').disabled=$('pick').disabled=true;$('stop').disabled=false;
- try{await crawl(url,limit)}catch(e){$('status').textContent='Could not save: '+e.message}
+ $('open').hidden=true;
+ try{if(inBrowser){await navigator.storage?.persist?.();dir=await browserFolder()}await crawl(url,limit);$('open').hidden=!inBrowser}catch(e){$('status').textContent='Could not save: '+e.message}
  busy=false;$('go').disabled=$('pick').disabled=false;$('stop').disabled=true};
 $('stop').onclick=()=>{stopped=true;ctl.abort()};
+$('open').onclick=()=>location.href='saved/START_HERE.html';
+if(inBrowser){$('pick').hidden=true;$('gb').value=0.5;
+ if('serviceWorker' in navigator&&window.caches){navigator.serviceWorker.register('sw.js').catch(e=>$('status').textContent='Offline mode failed: '+e.message);
+  $('status').textContent='Ready.';caches.match(new URL('saved/START_HERE.html',location.href).href).then(h=>$('open').hidden=!h)}
+ else{$('go').disabled=true;$('status').textContent='This browser cannot save sites. Open the page in Safari, not in private mode.'}}
 onbeforeunload=e=>{if(busy)e.preventDefault()};
 </script></body></html>
