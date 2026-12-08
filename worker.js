@@ -16,14 +16,19 @@ export default {
     try { target = new URL(q.get('url')); } catch { return fail('Bad address', 400); }
     if (!/^https?:$/.test(target.protocol)) return fail('Bad address', 400);
     // Optional: a cookie and user agent from a browser where YOU passed the site's human check.
-    // The cookie is only sent to the site you asked for, never to other hosts it redirects to.
-    const cookie = req.headers.get('X-Cookie'), ua = req.headers.get('X-UA') || 'OfflineSiteSaver/1.3 (personal use)';
+    // Cookies are only sent to the site you asked for, never to other hosts it redirects to.
+    // Cookies the site sets during redirects are kept for the rest of that one request.
+    const cookie = req.headers.get('X-Cookie'), ua = req.headers.get('X-UA') || 'OfflineSiteSaver/1.4 (personal use)';
+    const jar = [];
     try {
       let url = target, r;
       for (let i = 0; i < 6; i++) {
+        const mine = related(url.hostname, target.hostname);
         const h = { 'User-Agent': ua };
-        if (cookie && related(url.hostname, target.hostname)) h.Cookie = cookie;
+        const parts = mine ? [...(cookie ? [cookie] : []), ...jar] : [];
+        if (parts.length) h.Cookie = parts.join('; ');
         r = await fetch(url, { headers: h, redirect: 'manual' });
+        if (mine) for (const c of (r.headers.getSetCookie ? r.headers.getSetCookie() : [])) jar.push(c.split(';')[0]);
         const loc = r.headers.get('Location');
         if (r.status >= 300 && r.status < 400 && loc) {
           url = new URL(loc, url);
@@ -33,7 +38,10 @@ export default {
         break;
       }
       const headers = new Headers(cors);
-      for (const h of ['Content-Type', 'Content-Length', 'CF-Mitigated']) if (r.headers.has(h)) headers.set(h, r.headers.get(h));
+      for (const h of ['Content-Type', 'CF-Mitigated']) if (r.headers.has(h)) headers.set(h, r.headers.get(h));
+      // A compressed response's Content-Length does not match the unpacked body this relay sends on,
+      // and forwarding it makes browsers cut the download short. Only pass it on for uncompressed bodies.
+      if (!r.headers.has('Content-Encoding') && r.headers.has('Content-Length')) headers.set('Content-Length', r.headers.get('Content-Length'));
       headers.set('X-Final-URL', url.href);
       headers.set('Content-Security-Policy', 'sandbox');
       return new Response(r.body, { status: r.status, headers });
