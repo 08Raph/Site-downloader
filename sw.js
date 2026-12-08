@@ -6,7 +6,7 @@ self.addEventListener('fetch',e=>{const url=e.request.url.split(/[?#]/)[0],root=
  else if(url===root||url===root+'index.html')e.respondWith(fetch(e.request).catch(()=>caches.match(url)))});
 async function saved(req,url){
  const hit=await(await caches.open('saved-site')).match(url);if(!hit)return new Response('Not saved',{status:404});
- const blob=await hit.blob(),headers={'Content-Type':hit.headers.get('Content-Type'),'Content-Security-Policy':"script-src 'none'",'Accept-Ranges':'bytes'};
+ const blob=await hit.blob(),headers={'Content-Type':hit.headers.get('Content-Type'),'Content-Security-Policy':"default-src 'self' data: blob:; style-src 'self' 'unsafe-inline' data:; script-src 'none'",'Referrer-Policy':'no-referrer','Accept-Ranges':'bytes'};
  const m=/bytes=(\d*)-(\d*)/.exec(req.headers.get('range')||'');
  if(!m)return new Response(blob,{headers});
  const start=m[1]?+m[1]:Math.max(0,blob.size-+m[2]),end=m[1]&&m[2]?Math.min(+m[2],blob.size-1):blob.size-1;

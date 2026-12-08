@@ -10,7 +10,7 @@ export default {
     try { target = new URL(q.get('url')); } catch { return fail('Bad address', 400); }
     if (!/^https?:$/.test(target.protocol)) return fail('Bad address', 400);
     try {
-      const r = await fetch(target, { headers: { 'User-Agent': `OfflineSiteSaver/1.2 (personal use; ${req.headers.get('Origin') || 'no origin'})` } });
+      const r = await fetch(target, { headers: { 'User-Agent': 'OfflineSiteSaver/1.2 (personal use)' } });
       const headers = new Headers(cors);
       for (const h of ['Content-Type', 'Content-Length']) if (r.headers.has(h)) headers.set(h, r.headers.get(h));
       headers.set('X-Final-URL', r.url);

@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><title>Offline Site Saver</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="referrer" content="no-referrer"><title>Offline Site Saver</title>
 <style>
 :root{--bg:#e8eef2;--ink:#132a3a;--box:#fff;--go:#0b6e69;color-scheme:light}
 @media(prefers-color-scheme:dark){:root{--bg:#10202b;--ink:#e3eef4;--box:#182e3d;--go:#27a59d;color-scheme:dark}}
@@ -12,11 +12,12 @@ progress{width:100%;height:1.5rem;accent-color:var(--go)}pre{height:18rem;overfl
 <label>Website<input id="url" placeholder="example.com"></label>
 <label>Relay address (needed for most websites)<input id="relay" placeholder="https://name.workers.dev/?key=your-password" autocapitalize="off" autocorrect="off"></label>
 <label>Max GB<input id="gb" type="number" value="25" min="0.001" step="any"></label>
-<button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button><button id="open" hidden>Open saved site</button>
+<p><label><input type="checkbox" id="private" checked style="display:inline;width:auto"> Private mode: don't remember my relay address or keep messages</label></p>
+<button id="erase">Erase app data</button><button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button><button id="open" hidden>Open saved site</button>
 <p id="status" role="status">Choose an empty folder to start.</p><progress id="bar" value="0" max="1"></progress><pre id="log"></pre>
 <script>
 const $=id=>document.getElementById(id);let dir,ctl,busy=false,stopped=false;
-const log=t=>{const l=$('log');l.textContent=(l.textContent+t+'\n').slice(-30000);l.scrollTop=l.scrollHeight};
+const log=t=>{if($('private').checked)t=t.replace(/https?:\/\/\S+/g,'[address hidden]');const l=$('log');l.textContent=(l.textContent+t+'\n').slice(-30000);l.scrollTop=l.scrollHeight};
 const hash=s=>{let a=2166136261,b=5381;for(const c of s){a=Math.imul(a^c.charCodeAt(0),16777619);b=Math.imul(b,33)^c.charCodeAt(0)}return (a>>>0).toString(36)+(b>>>0).toString(36)};
 const EXT={'text/html':'html','text/css':'css','text/javascript':'js','application/javascript':'js','image/jpeg':'jpg','image/png':'png','image/gif':'gif','image/webp':'webp','image/svg+xml':'svg','video/mp4':'mp4','video/webm':'webm','audio/mpeg':'mp3'};
 const FILE=/\.(jpe?g|png|gif|webp|avif|svg|ico|mp4|webm|mov|m4v|mp3|wav|ogg|pdf|zip)$/i;
@@ -40,7 +41,7 @@ function page(text,base,fn){
  const m=d.createElement('meta');m.setAttribute('charset','utf-8');d.head.prepend(m);
  return (d.doctype?'<!doctype html>\n':'')+d.documentElement.outerHTML}
 const rules={};
-async function get(url){const relay=$('relay').value.trim(),opt={signal:ctl.signal,credentials:'omit'};
+async function get(url){const relay=$('relay').value.trim(),opt={signal:ctl.signal,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'};
  if(!relay)return fetch(url,opt);
  const u=new URL(relay);u.searchParams.set('url',url);const r=await fetch(u,opt);
  if(r.status===403&&!r.headers.get('x-final-url'))throw new Error('wrong relay password');return r}
@@ -97,8 +98,13 @@ async function crawl(start,limit){
  $('status').textContent=saved.has(start)?`Done: ${count} files, ${(total/1e9).toFixed(3)} GB. ${inBrowser?'Tap Open saved site.':'Open START_HERE.html in your folder.'}`:'Nothing saved. See the messages below.'}
 $('pick').onclick=async()=>{if(!window.showDirectoryPicker){$('status').textContent='Use Chrome or Edge on a computer.';return}
  try{dir=await showDirectoryPicker({mode:'readwrite'});$('status').textContent='Folder: '+dir.name}catch{}};
-try{$('relay').value=localStorage.getItem('relay')||''}catch{}
-$('go').onclick=async()=>{if(busy)return;try{localStorage.setItem('relay',$('relay').value.trim())}catch{}let url=$('url').value.trim();const limit=Number($('gb').value)*1e9;
+const forget=()=>{try{localStorage.removeItem('relay')}catch{}};
+try{$('private').checked=localStorage.getItem('private')!=='off';if($('private').checked)forget();else $('relay').value=localStorage.getItem('relay')||''}catch{}
+$('private').onchange=()=>{const on=$('private').checked;try{localStorage.setItem('private',on?'on':'off')}catch{}if(on){forget();$('log').textContent=''}};
+$('erase').onclick=async()=>{if(busy){$('status').textContent='Press Stop first.';return}
+ forget();for(const id of['url','relay'])$(id).value='';$('log').textContent='';$('bar').value=0;$('open').hidden=true;dir=undefined;
+ try{await window.caches?.delete('saved-site');$('status').textContent='Erased. Files saved to a computer folder are still there.'}catch{$('status').textContent='Could not erase the saved site.'}};
+$('go').onclick=async()=>{if(busy)return;if($('private').checked)forget();else try{localStorage.setItem('relay',$('relay').value.trim())}catch{}let url=$('url').value.trim();const limit=Number($('gb').value)*1e9;
  if(inBrowser&&limit>MAX*1e9){$('status').textContent=`On iPad, use ${MAX} GB or less.`;return}
  if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
  try{url=new URL(url).href.split('#')[0];if((!dir&&!inBrowser)||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number, and choose a folder.';return}
