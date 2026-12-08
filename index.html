@@ -8,8 +8,9 @@ button{min-height:44px;font:inherit;padding:.5rem 1rem;margin:0 .5rem .5rem 0;bo
 progress{width:100%;height:1.5rem;accent-color:var(--go)}pre{height:18rem;overflow:auto;background:var(--box);padding:.8rem;white-space:pre-wrap;word-break:break-all;font-size:13px}
 </style></head><body>
 <h1>Offline Site Saver</h1>
-<p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser, up to 1 GB, with its scripts turned off. Only sites that allow browser access (CORS), or sites on the same address as this page, can be saved.</p>
+<p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser, up to 1 GB, with its scripts turned off. Without a relay, many sites block the download.</p>
 <label>Website<input id="url" placeholder="example.com"></label>
+<label>Relay address (needed for most websites)<input id="relay" placeholder="https://name.workers.dev/?key=your-password" autocapitalize="off" autocorrect="off"></label>
 <label>Max GB<input id="gb" type="number" value="25" min="0.001" step="any"></label>
 <button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button><button id="open" hidden>Open saved site</button>
 <p id="status" role="status">Choose an empty folder to start.</p><progress id="bar" value="0" max="1"></progress><pre id="log"></pre>
@@ -39,8 +40,12 @@ function page(text,base,fn){
  const m=d.createElement('meta');m.setAttribute('charset','utf-8');d.head.prepend(m);
  return (d.doctype?'<!doctype html>\n':'')+d.documentElement.outerHTML}
 const rules={};
+async function get(url){const relay=$('relay').value.trim(),opt={signal:ctl.signal,credentials:'omit'};
+ if(!relay)return fetch(url,opt);
+ const u=new URL(relay);u.searchParams.set('url',url);const r=await fetch(u,opt);
+ if(r.status===403&&!r.headers.get('x-final-url'))throw new Error('wrong relay password');return r}
 async function allowed(url){const u=new URL(url);
- if(!(u.origin in rules)){const list=[];try{const r=await fetch(u.origin+'/robots.txt',{signal:ctl.signal,credentials:'omit'});if(r.ok){let on=false,last=false;
+ if(!(u.origin in rules)){const list=[];try{const r=await get(u.origin+'/robots.txt');if(r.ok){let on=false,last=false;
   for(const line of (await r.text()).split('\n')){const[k,...rest]=line.split('#')[0].split(':'),key=k.trim().toLowerCase(),v=rest.join(':').trim();
    if(key==='user-agent'){on=(last&&on)||v==='*';last=true;continue}last=false;
    if(on&&v&&(key==='allow'||key==='disallow'))list.push({ok:key==='allow',n:v.length,re:new RegExp('^'+v.replace(/[.+?^{}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*'))})}}}catch{}rules[u.origin]=list}
@@ -62,9 +67,10 @@ async function crawl(start,limit){
   todo.sort((a,b)=>a.depth-b.depth||a.isPage-b.isPage);const job=todo.shift(),{url,depth}=job;let name,w;
   try{
    if(!await allowed(url)){log('Blocked by robots.txt: '+url);continue}
-   const r=await fetch(url,{signal:ctl.signal,credentials:'omit'});
+   await new Promise(f=>setTimeout(f,200));const r=await get(url);
+   if(r.status===429&&++job.tries<5){log('Site asked to slow down, waiting...');await new Promise(f=>setTimeout(f,5000*job.tries));todo.push(job);continue}
    if(!r.ok){log(`Failed (${r.status}): ${url}`);continue}
-   const final=r.url.split('#')[0];if(url===start)host=new URL(final).host;else if(job.isPage&&new URL(final).host!==host)continue;
+   const final=(r.headers.get('x-final-url')||r.url).split('#')[0];if(url===start)host=new URL(final).host;else if(job.isPage&&new URL(final).host!==host)continue;
    const header=r.headers.get('content-type')||'',type=header.split(';')[0].trim().toLowerCase();
    if(total+Number(r.headers.get('content-length')||0)>limit){log('Skipped (over limit): '+url);await r.body?.cancel();continue}
    const old=new URL(final).pathname.match(FILE);name=hash(final)+'.'+(EXT[type]||(old?old[1]:'bin'));
@@ -91,7 +97,8 @@ async function crawl(start,limit){
  $('status').textContent=saved.has(start)?`Done: ${count} files, ${(total/1e9).toFixed(3)} GB. ${inBrowser?'Tap Open saved site.':'Open START_HERE.html in your folder.'}`:'Nothing saved. See the messages below.'}
 $('pick').onclick=async()=>{if(!window.showDirectoryPicker){$('status').textContent='Use Chrome or Edge on a computer.';return}
  try{dir=await showDirectoryPicker({mode:'readwrite'});$('status').textContent='Folder: '+dir.name}catch{}};
-$('go').onclick=async()=>{if(busy)return;let url=$('url').value.trim();const limit=Number($('gb').value)*1e9;
+try{$('relay').value=localStorage.getItem('relay')||''}catch{}
+$('go').onclick=async()=>{if(busy)return;try{localStorage.setItem('relay',$('relay').value.trim())}catch{}let url=$('url').value.trim();const limit=Number($('gb').value)*1e9;
  if(inBrowser&&limit>MAX*1e9){$('status').textContent=`On iPad, use ${MAX} GB or less.`;return}
  if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
  try{url=new URL(url).href.split('#')[0];if((!dir&&!inBrowser)||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number, and choose a folder.';return}
