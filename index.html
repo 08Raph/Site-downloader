@@ -14,6 +14,8 @@ progress{width:100%;height:1.5rem;accent-color:var(--go)}pre{height:18rem;overfl
 <p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser, up to 1 GB, with its scripts turned off. Without a relay, many sites block the download.</p>
 <label>Website<input id="url" placeholder="example.com"></label>
 <label>Relay address (needed for most websites)<input id="relay" placeholder="https://name.workers.dev/?key=your-password" autocapitalize="off" autocorrect="off"></label>
+<label>Verification cookie (optional, relay only)<input id="cookie" type="password" placeholder="cf_clearance=..." autocapitalize="off" autocorrect="off" autocomplete="off"></label>
+<label>Browser user agent (optional, must match the browser that passed the check)<input id="ua" placeholder="Mozilla/5.0 ..." autocapitalize="off" autocorrect="off" autocomplete="off"></label>
 <label>Max GB<input id="gb" type="number" value="25" min="0.001" step="any"></label>
 <p><label><input type="checkbox" id="private" checked style="display:inline;width:auto"> Private mode: don't remember my relay address or keep messages</label></p>
 <button id="erase">Erase app data</button><button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button>
@@ -44,10 +46,13 @@ function page(text,base,fn){
  all('[style]').forEach(e=>e.setAttribute('style',css(e.getAttribute('style'),base,fn)));
  const m=d.createElement('meta');m.setAttribute('charset','utf-8');d.head.prepend(m);
  return (d.doctype?'<!doctype html>\n':'')+d.documentElement.outerHTML}
-const rules={};
+const rules={},cookieHosts=new Set(),CHALLENGE=/just a moment|cf-chl|challenge-platform|cf-turnstile|verify you are human|are you a robot|captcha|attention required|checking your browser|ddos-guard|px-captcha/i,SOFT=/just a moment|cf-chl|verify you are human|checking your browser|attention required/i;
 async function get(url){const relay=$('relay').value.trim(),opt={signal:ctl.signal,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'};
  if(!relay)return fetch(url,opt);
- const u=new URL(relay);u.searchParams.set('url',url);const r=await fetch(u,opt);
+ const u=new URL(relay);u.searchParams.set('url',url);
+ const c=$('cookie').value.trim(),a=$('ua').value.trim();
+ if((c||a)&&cookieHosts.has(new URL(url).hostname)){opt.headers={};if(c)opt.headers['X-Cookie']=c;if(a)opt.headers['X-UA']=a}
+ const r=await fetch(u,opt);
  if(r.status===403&&!r.headers.get('x-final-url'))throw new Error('wrong relay password');return r}
 async function allowed(url){const u=new URL(url);
  if(!(u.origin in rules)){const list=[];try{const r=await get(u.origin+'/robots.txt');if(r.ok){let on=false,last=false;
@@ -89,15 +94,18 @@ $('tabGet').onclick=()=>tab(false);$('tabSaved').onclick=()=>tab(true);
 addEventListener('pageshow',()=>{if(!$('savedView').hidden)showSaved()});
 async function crawl(start,limit){
  const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(),seen=new Set([start]),texts=[];
- let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host;
+ let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host,challenged=false;cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
  while(todo.length&&!stopped&&total<limit){
   todo.sort((a,b)=>a.depth-b.depth||a.isPage-b.isPage);const job=todo.shift(),{url,depth}=job;let name,w;
   try{
    if(!await allowed(url)){log('Blocked by robots.txt: '+url);continue}
    await new Promise(f=>setTimeout(f,200));const r=await get(url);
    if(r.status===429&&++job.tries<5){log('Site asked to slow down, waiting...');await new Promise(f=>setTimeout(f,5000*job.tries));todo.push(job);continue}
-   if(!r.ok){log(`Failed (${r.status}): ${url}`);continue}
-   const final=(r.headers.get('x-final-url')||r.url).split('#')[0];if(url===start)host=new URL(final).host;else if(job.isPage&&new URL(final).host!==host)continue;
+   if(!r.ok){let blocked=r.headers.get('cf-mitigated')==='challenge';
+    if(!blocked&&[403,429,503].includes(r.status)&&/html/i.test(r.headers.get('content-type')||''))blocked=CHALLENGE.test((await r.text()).slice(0,60000));
+    else await r.body?.cancel().catch(()=>{});
+    if(blocked){challenged=true;log('Human verification required: '+url);if(url===start)todo.length=0}else log(`Failed (${r.status}): ${url}`);continue}
+   const final=(r.headers.get('x-final-url')||r.url).split('#')[0];if(url===start){host=new URL(final).host;cookieHosts.add(new URL(final).hostname)}else if(job.isPage&&new URL(final).host!==host)continue;
    const header=r.headers.get('content-type')||'',type=header.split(';')[0].trim().toLowerCase();
    if(total+Number(r.headers.get('content-length')||0)>limit){log('Skipped (over limit): '+url);await r.body?.cancel();continue}
    const old=new URL(final).pathname.match(FILE);name=hash(final)+'.'+(EXT[type]||(old?old[1]:'bin'));
@@ -108,7 +116,8 @@ async function crawl(start,limit){
     await w.write(value);if(isText)chunks.push(value);$('status').textContent=`${((total+got)/1e9).toFixed(3)} GB, ${count} files saved`;$('bar').value=(total+got)/limit}
    await w.close();w=null;total+=got;count++;saved.set(url,name);saved.set(final,name);log(`Saved (${depth} clicks away): ${url}`);
    if(isText){let dec;try{dec=new TextDecoder(header.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8')}catch{dec=new TextDecoder()}
-    const text=dec.decode(await new Blob(chunks).arrayBuffer());texts.push({name,final,type,text});
+    const text=dec.decode(await new Blob(chunks).arrayBuffer());if(type==='text/html'&&text.length<30000&&SOFT.test(text)){await files.removeEntry(name).catch(()=>{});saved.delete(url);saved.delete(final);total-=got;count--;challenged=true;log('Human verification page skipped: '+url);if(url===start)todo.length=0;continue}
+    texts.push({name,final,type,text});
     const found=(u,kind)=>{const isPage=kind==='page'?1:0;if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0})}};
     type==='text/css'?css(text,final,found):page(text,final,found)}
   }catch(e){
@@ -121,7 +130,8 @@ async function crawl(start,limit){
  $('status').textContent='Fixing links...';
  for(const t of texts){const fn=u=>saved.get(u);await write(files,t.name,t.type==='text/css'?css(t.text,t.final,fn):page(t.text,t.final,fn))}
  if(saved.has(start))await write(dir,'START_HERE.html',`<meta http-equiv="refresh" content="0;url=files/${saved.get(start)}">`);
- $('status').textContent=saved.has(start)?`Done: ${count} files, ${(total/1e9).toFixed(3)} GB. ${inBrowser?'':'Open START_HERE.html in your folder.'}`:'Nothing saved. See the messages below.'}
+ $('status').textContent=saved.has(start)?`Done: ${count} files, ${(total/1e9).toFixed(3)} GB. ${inBrowser?'':'Open START_HERE.html in your folder.'}`:challenged?'Blocked: this site asks visitors to prove they are human. See the note below.':'Nothing saved. See the messages below.'}
+ if(challenged)log('Note: this tool cannot pass a human check by itself. If you pass the check in your own browser, copy the cf_clearance cookie value and your browser user agent into the two fields above, use a relay, and try again. Many sites tie that cookie to your IP address, which a relay does not share, so it may still be refused.')
 $('pick').onclick=async()=>{if(!window.showDirectoryPicker){$('status').textContent='Use Chrome or Edge on a computer.';return}
  try{dir=await showDirectoryPicker({mode:'readwrite'});$('status').textContent='Folder: '+dir.name}catch{}};
 const forget=()=>{try{localStorage.removeItem('relay')}catch{}};
@@ -129,12 +139,13 @@ try{$('private').checked=localStorage.getItem('private')!=='off';if($('private')
 $('private').onchange=()=>{const on=$('private').checked;try{localStorage.setItem('private',on?'on':'off')}catch{}if(on){forget();$('log').textContent=''}};
 $('erase').onclick=async()=>{if(busy){$('status').textContent='Press Stop first.';return}
  if(!confirm('Delete ALL saved sites and app settings?'))return;
- forget();try{localStorage.removeItem('private')}catch{}for(const id of['url','relay'])$(id).value='';$('log').textContent='';$('bar').value=0;dir=undefined;
+ forget();try{localStorage.removeItem('private')}catch{}for(const id of['url','relay','cookie','ua'])$(id).value='';$('log').textContent='';$('bar').value=0;dir=undefined;
  try{for(const k of await sites())await caches.delete(k);showSaved();$('status').textContent='Erased. Files saved to a computer folder are still there.'}catch{$('status').textContent='Could not erase the saved site.'}};
 $('go').onclick=async()=>{if(busy)return;if($('private').checked)forget();else try{localStorage.setItem('relay',$('relay').value.trim())}catch{}let url=$('url').value.trim();const limit=Number($('gb').value)*1e9;
  if(inBrowser&&limit>MAX*1e9){$('status').textContent=`On iPad, use ${MAX} GB or less.`;return}
  if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
  try{url=new URL(url).href.split('#')[0];if((!dir&&!inBrowser)||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number, and choose a folder.';return}
+ if(($('cookie').value.trim()||$('ua').value.trim())&&!$('relay').value.trim()){$('status').textContent='The verification cookie and user agent only work with a relay address.';return}
  busy=true;stopped=false;ctl=new AbortController();$('log').textContent='';$('bar').value=0;$('go').disabled=$('pick').disabled=true;$('stop').disabled=false;
  try{let meta;if(inBrowser){await navigator.storage?.persist?.();current=Date.now().toString(36);meta={url,date:Date.now(),bytes:0};dir=await browserFolder(current);await setMeta(current,meta)}
   await crawl(url,limit);
