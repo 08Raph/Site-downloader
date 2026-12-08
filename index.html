@@ -57,10 +57,10 @@ const fromPre=u=>{const v=pre.get(u);return v?new Response(v.b,{status:200,heade
 const rules={},cookieHosts=new Set(),CHALLENGE=/just a moment|_cf_chl_opt|orchestrate\/(chl_page|jsch)|cf-turnstile|verify you are human|are you a robot|captcha|attention required|checking your browser|ddos-guard|px-captcha/i,SOFT=/<title>[^<]*(just a moment|attention required|verify you are human|security check|checking your browser)|_cf_chl_opt|orchestrate\/(chl_page|jsch)/i;
 async function get(url){const relay=$('relay').value.trim(),opt={signal:ctl.signal,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'};
  if(!relay)return fetch(url,opt);
- const u=new URL(relay);u.searchParams.set('url',url);
+ let u;try{u=new URL(relay)}catch{throw new Error('the relay address is not a valid web address (it must start with https://)')}u.searchParams.set('url',url);
  const c=$('cookie').value.trim(),a=$('ua').value.trim();
  if((c||a)&&cookieHosts.has(new URL(url).hostname)){opt.headers={};if(c)opt.headers['X-Cookie']=c;if(a)opt.headers['X-UA']=a}
- const r=await fetch(u,opt);
+ let r;try{r=await fetch(u,opt)}catch(e){if(e.name==='AbortError')throw e;throw new Error('the relay is not answering. Check the relay address, and that your Cloudflare worker has the latest worker.js code deployed (open the relay address with &url=https://example.com in Safari to test)')}
  if(r.status===403&&!r.headers.get('x-final-url'))throw new Error('wrong relay password');return r}
 async function archived(url){
  const a=await get('https://archive.org/wayback/available?url='+encodeURIComponent(url));if(!a.ok)return null;
@@ -107,6 +107,7 @@ const tab=saved=>{$('savedView').hidden=!saved;$('getView').hidden=saved;if(save
 $('tabGet').onclick=()=>tab(false);$('tabSaved').onclick=()=>tab(true);
 addEventListener('pageshow',()=>{if(!$('savedView').hidden)showSaved()});
 async function crawl(start,limit){
+ for(const k of Object.keys(rules))delete rules[k];
  const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(),seen=new Set([start]),texts=[];
  let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host,challenged=false;cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
  while(todo.length&&!stopped&&total<limit){
