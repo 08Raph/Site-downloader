@@ -1,8 +1,9 @@
-const APP='app-v5';
+const APP='app-v6';
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(APP).then(c=>c.addAll(['./','./index.html'])))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('app-')&&k!==APP).map(k=>caches.delete(k)))).then(()=>clients.claim())));
 self.addEventListener('fetch',e=>{const url=e.request.url.split(/[?#]/)[0],root=self.registration.scope;
  if(url.startsWith(root+'saved/'))e.respondWith(saved(e.request,url));
+ else if(url===root+'oss-pick.html')e.respondWith(new Response('<!doctype html><title></title>',{headers:{'Content-Type':'text/html'}}));
  else if(url===root||url===root+'index.html')e.respondWith(fetch(e.request).catch(()=>caches.match(url)))});
 async function locked(){const h=await caches.match(self.registration.scope+'state/mode',{cacheName:'oss-state'});return !!h&&(await h.text())==='locked'}
 async function saved(req,url){

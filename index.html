@@ -62,10 +62,10 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <h2>Storage</h2><p id="useText">Checking...</p><progress id="useBar" value="0" max="1"></progress><ul id="useList"></ul>
 <button id="useRefresh" class="ghost">Refresh</button><button id="persistBtn" class="ghost">Protect saved sites from being cleared</button><p id="persistMsg" role="status"></p>
 <h2>Data</h2><button id="erase" class="ghost">Erase app data</button><p id="pwMsg" role="status"></p></section>
-<div id="pickView" hidden><div id="pbar"><button id="pback" class="ghost" aria-label="Back" disabled>&#8592;</button><span id="ptitle"></span>
+<div id="pickView" hidden><div id="pbar"><button id="pback" class="ghost" aria-label="Back" disabled>&#8592;</button><button id="pfwd" class="ghost" aria-label="Forward" disabled>&#8594;</button><span id="ptitle"></span>
 <button id="pmPick" class="tab on">&#9733; Pick</button><button id="pmGo" class="tab">Browse</button><button id="pclose" aria-label="Close and return to the download">Done</button></div>
 <p id="phint"></p></div>
-<div id="viewer" hidden><div id="vbar"><button id="vback" aria-label="Back to the previous page" disabled>&#8592;</button><span id="vtitle"></span><button id="vclose" aria-label="Close website and return to the app">&#10005;</button></div></div>
+<div id="viewer" hidden><div id="vbar"><button id="vback" aria-label="Back to the previous page" disabled>&#8592;</button><button id="vfwd" aria-label="Forward" disabled>&#8594;</button><span id="vtitle"></span><button id="vclose" aria-label="Close website and return to the app">&#10005;</button></div></div>
 <div id="toast" hidden></div>
 <script>
 const $=id=>document.getElementById(id);let dir,ctl,busy=false,stopped=false;
@@ -134,7 +134,7 @@ const sites=async()=>(await window.caches?.keys()||[]).filter(k=>k.startsWith('s
 const AD=/^https?:\/\/([^\/]*\.)?(doubleclick\.net|googlesyndication\.com|googletagmanager\.com|googletagservices\.com|googleadservices\.com|google-analytics\.com|adservice\.google\.[a-z.]+|facebook\.net|hotjar\.com|taboola\.com|outbrain\.com|scorecardresearch\.com|quantserve\.com|quantcast\.com|criteo\.(com|net)|adnxs\.com|amazon-adsystem\.com|pubmatic\.com|rubiconproject\.com|openx\.net|moatads\.com|mixpanel\.com|segment\.(io|com)|clarity\.ms|newrelic\.com|nr-data\.net|sentry\.io|optimizely\.com|adsrvr\.org|casalemedia\.com|smartadserver\.com|bidswitch\.net|teads\.tv|revcontent\.com|mgid\.com|2mdn\.net|serving-sys\.com|adform\.net|addthis\.com|sharethis\.com|onesignal\.com|crazyegg\.com|fullstory\.com|mouseflow\.com|chartbeat\.com|parsely\.com|onetrust\.com|cookielaw\.org|cookiebot\.com|trustarc\.com)([:\/?#]|$)|\/(ads|adserver|adframe|analytics|tracking|beacon)[\/.?]/i;
 const isAd=u=>$('clean').checked&&AD.test(u);
 const PW='oss-pw',pwData=()=>{try{return JSON.parse(localStorage.getItem(PW))}catch{return null}};
-let locked=inBrowser&&!!pwData(),stack=[],wake,aud,away=0;
+let locked=inBrowser&&!!pwData(),stack=[],fwd=[],wake,aud,away=0;
 const setState=m=>window.caches?caches.open('oss-state').then(c=>c.put(new URL('state/mode',location.href).href,new Response(m))).catch(()=>{}):0;
 const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))),unb=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const derive=async(p,salt)=>{const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']);return b64(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt,iterations:200000},k,256))};
@@ -162,11 +162,11 @@ $('pwSave').onclick=async()=>{const a=$('pw1').value,m=$('pwMsg');
  $('pwOld').value=$('pw1').value=$('pw2').value='';m.textContent='Password saved. Your saved websites are locked now.';refreshSet();lockNow()};
 $('pwRemove').onclick=async()=>{if(!await check($('pwOld').value)){$('pwMsg').textContent='The current password is wrong.';return}
  try{localStorage.removeItem(PW)}catch{}locked=false;setState('open');$('pwOld').value='';$('pwMsg').textContent='Password removed.';refreshSet()};
-function closeViewer(){$('viewer').hidden=true;$('vframe')?.remove();stack=[];document.body.style.overflow=''}
+function closeViewer(){$('viewer').hidden=true;$('vframe')?.remove();stack=[];fwd=[];document.body.style.overflow=''}
 function frameLoaded(f){let w,d,href;try{w=f.contentWindow;href=w.location.href;d=w.document}catch{return}
  if(href==='about:blank')return;
- if(stack.length>1&&href===stack[stack.length-2])stack.pop();else if(href!==stack[stack.length-1])stack.push(href);
- $('vback').disabled=stack.length<2;$('vtitle').textContent=d.title||'';
+ if(stack.length>1&&href===stack[stack.length-2])fwd.push(stack.pop());else if(href!==stack[stack.length-1]){if(fwd.length&&href===fwd[fwd.length-1])fwd.pop();else fwd=[];stack.push(href)}
+ $('vback').disabled=stack.length<2;$('vfwd').disabled=!fwd.length;$('vtitle').textContent=d.title||'';
  d.querySelectorAll('a[target]').forEach(a=>a.target='_self');
  d.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[href]');if(a&&new URL(a.href,href).origin!==location.origin){e.preventDefault();toast('That page was not saved offline.')}},true)}
 async function openSite(id,title){
@@ -176,6 +176,7 @@ async function openSite(id,title){
  const f=document.createElement('iframe');f.id='vframe';f.title='Saved website';f.onload=()=>frameLoaded(f);f.src=first;
  $('viewer').append(f);$('viewer').hidden=false;document.body.style.overflow='hidden'}
 $('vback').onclick=()=>{try{$('vframe').contentWindow.history.back()}catch{}};
+$('vfwd').onclick=()=>{try{$('vframe').contentWindow.history.forward()}catch{}};
 $('vclose').onclick=closeViewer;addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('viewer').hidden)closeViewer()});
 const SILENCE=(()=>{const n=8000,b=new Uint8Array(44+n).fill(128),v=new DataView(b.buffer),w=(o,t)=>[...t].forEach((c,i)=>b[o+i]=c.charCodeAt(0));
  w(0,'RIFF');v.setUint32(4,36+n,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,8000,true);v.setUint16(32,1,true);v.setUint16(34,8,true);w(36,'data');v.setUint32(40,n,true);
@@ -220,36 +221,44 @@ function pagesHtml(){const list=$('pageList'),q=$('pageFind').value.trim().toLow
  $('pickCount').textContent=`${cs.pages.size} pages found. ${prio.size} picked, ${done} of them saved.`+(shown.length>300?` Showing 300 of ${shown.length}, search to find more.`:'')}
 function togglePick(u){if(prio.has(u))prio.delete(u);else{prio.add(u);
   if(!cs.seen.has(u)){cs.seen.add(u);cs.todo.push({url:u,depth:1,isPage:1,tries:0})}}pagesHtml();markLinks()}
-// Pick popup: shows a downloaded page with nothing loaded from the internet; tapping a link picks it.
-let pMode='pick',pStack=[],pTimer;
+// Pick popup: shows a downloaded page with nothing loaded from the internet.
+// Scripts are off inside it, so each link points at a hidden frame inside the page; the app watches that frame to see which link was tapped.
+let pMode='pick',pHist=[],pPos=-1,pTimer,pScroll=0;
 const sameHost=u=>{try{return new URL(u).host===cs.host}catch{return false}};
-function autoPick(){if(cs.auto||!$('choose').checked||document.hidden||!$('viewer').hidden)return;cs.auto=true;openPick(cs.start)}
-function openPick(u,back){const h=cs.html.get(u);if(!h){toast('That page is not downloaded yet.');return}
- if(!back&&pStack[pStack.length-1]!==u)pStack.push(u);$('pback').disabled=pStack.length<2;
- const fn=(x,kind)=>kind==='page'?x:(inBrowser&&cs.saved.has(x)?cs.saved.get(x):'data:,');
+const pickURL=u=>new URL('oss-pick.html?u='+encodeURIComponent(u),location.href).href;
+const fromPick=h=>{try{const x=new URL(h);return x.pathname.endsWith('/oss-pick.html')?x.searchParams.get('u'):null}catch{return null}};
+function autoPick(){if(cs.auto||!$('choose').checked||document.hidden||!$('viewer').hidden)return;cs.auto=true;goPick(cs.start)}
+function goPick(u){pHist=pHist.slice(0,pPos+1);if(pHist[pPos]!==u){pHist.push(u);pPos=pHist.length-1}openPick(u)}
+function openPick(u){const h=cs.html.get(u);if(!h){toast('That page is not downloaded yet.');return}
+ $('pback').disabled=pPos<1;$('pfwd').disabled=pPos>=pHist.length-1;
+ const fn=(x,kind)=>kind==='page'?pickURL(x):(inBrowser&&cs.saved.has(x)?cs.saved.get(x):'data:,');
  let html=page(h.text,h.final,fn);
- const head=`<base href="${new URL(`saved/${current}/files/`,location.href).href}"><meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; style-src 'self' 'unsafe-inline' data:; script-src 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>a.oss-pick{outline:3px solid #0b6e69!important;background:#ffe866!important;color:#000!important}a.oss-saved{text-decoration:underline 3px #27a59d!important}</style>`;
+ const head=`<base href="${new URL(`saved/${current}/files/`,location.href).href}" target="osspick"><meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; style-src 'self' 'unsafe-inline' data:; script-src 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>a.oss-pick{outline:3px solid #0b6e69!important;background:#ffe866!important;color:#000!important}a.oss-saved{text-decoration:underline 3px #27a59d!important}</style>`;
  html=/<head[^>]*>/i.test(html)?html.replace(/<head[^>]*>/i,m=>m+head):head+html;
+ html=/<\/body>/i.test(html)?html.replace(/<\/body>/i,'<iframe name="osspick" src="about:blank" style="display:none" aria-hidden="true"></iframe></body>'):html+'<iframe name="osspick" src="about:blank" style="display:none"></iframe>';
  $('pframe')?.remove();const f=document.createElement('iframe');f.id='pframe';f.title='Pick pages';f.setAttribute('sandbox','allow-same-origin');
- f.onload=()=>{const d=f.contentDocument;if(!d)return;$('ptitle').textContent=d.title||pagePath(u);d.addEventListener('click',e=>pickClick(e,u),true);markLinks()};
+ f.onload=()=>{const d=f.contentDocument;if(!d)return;$('ptitle').textContent=d.title||pagePath(u);
+  d.querySelectorAll('a[href]').forEach(a=>{if(fromPick(a.href))a.target='osspick'});markLinks()};
  f.srcdoc=html;$('pickView').append(f);$('pickView').hidden=false;document.body.style.overflow='hidden';setMode(pMode);
- clearInterval(pTimer);pTimer=setInterval(markLinks,2000)}
-function pickClick(e,from){const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;e.preventDefault();e.stopPropagation();
- let u;try{u=new URL(a.getAttribute('href'),from);u.hash=''}catch{return}if(!/^https?:$/.test(u.protocol))return;u=u.href;
- if(u.startsWith(location.origin)){return}
+ clearInterval(pTimer);let tick=0;pTimer=setInterval(()=>{watchTap();if(++tick%8===0)markLinks()},250)}
+function watchTap(){let cw;try{cw=$('pframe')?.contentDocument?.querySelector('iframe[name=osspick]')?.contentWindow}catch{return}if(!cw)return;
+ let href;try{href=cw.location.href}catch{return}const u0=fromPick(href);if(!u0)return;
+ try{cw.location.replace('about:blank')}catch{}tapped(u0)}
+function tapped(raw){let u;try{u=new URL(raw);u.hash='';u=u.href}catch{return}
  if(!sameHost(u)){toast('That link goes to a different website.');return}
- if(pMode==='go'){if(cs.html.has(u)){openPick(u);return}if(!prio.has(u))togglePick(u);toast('Not downloaded yet. Picked it, so it comes next.');return}
+ if(pMode==='go'){if(cs.html.has(u)){goPick(u);return}if(!prio.has(u))togglePick(u);toast('Not downloaded yet. Picked it, so it comes next.');return}
  togglePick(u);toast(prio.has(u)?`★ Picked: ${pagePath(u)}`:`Removed: ${pagePath(u)}`)}
-function markLinks(){const f=$('pframe'),d=f?.contentDocument;if(!d||$('pickView').hidden)return;let base;
- for(const a of d.querySelectorAll('a[href]')){let u;try{u=new URL(a.getAttribute('href'),pStack[pStack.length-1]);u.hash='';u=u.href}catch{continue}
+function markLinks(){const d=$('pframe')?.contentDocument;if(!d||$('pickView').hidden)return;
+ for(const a of d.querySelectorAll('a[href]')){const r=fromPick(a.href);if(!r)continue;let u;try{u=new URL(r);u.hash='';u=u.href}catch{continue}
   a.classList.toggle('oss-pick',prio.has(u));a.classList.toggle('oss-saved',cs.saved.has(u))}
  const done=[...prio].filter(u=>cs.saved.has(u)).length;
  $('phint').textContent=pMode==='pick'?`Tap links to pick them (yellow = picked, green underline = already saved). ${prio.size} picked, ${done} saved.`:'Tap links to move around the pages downloaded so far. Pages not downloaded yet get picked.'}
 function setMode(m){pMode=m;$('pmPick').classList.toggle('on',m==='pick');$('pmGo').classList.toggle('on',m==='go');markLinks()}
-function closePick(){clearInterval(pTimer);$('pickView').hidden=true;$('pframe')?.remove();pStack=[];if($('viewer').hidden)document.body.style.overflow='';pagesHtml()}
+function closePick(){clearInterval(pTimer);$('pickView').hidden=true;$('pframe')?.remove();if($('viewer').hidden)document.body.style.overflow='';pagesHtml()}
 $('pmPick').onclick=()=>setMode('pick');$('pmGo').onclick=()=>setMode('go');$('pclose').onclick=closePick;
-$('pback').onclick=()=>{if(pStack.length<2)return;pStack.pop();openPick(pStack[pStack.length-1],true)};
-$('pickSite').onclick=()=>{pStack=[];openPick(cs.start)};
+$('pback').onclick=()=>{if(pPos<1)return;pPos--;openPick(pHist[pPos])};
+$('pfwd').onclick=()=>{if(pPos>=pHist.length-1)return;pPos++;openPick(pHist[pPos])};
+$('pickSite').onclick=()=>{if(pHist.length&&pPos>=0)openPick(pHist[pPos]);else goPick(cs.start)};
 function showPicker(){const on=$('choose').checked&&busy;$('pickSite').disabled=!(on&&!cs.over&&cs.html.has(cs.start));if(cs.over)closePick();$('pickPanel').hidden=!(on||(cs.over&&prio.size));clearInterval(pickTimer);
  if(on&&!cs.over)pickTimer=setInterval(()=>{if(!$('pickPanel').hidden&&$('pickPanel').open&&!document.hidden)pagesHtml()},1500);pagesHtml()}
 $('pageFind').oninput=pagesHtml;$('choose').addEventListener('change',showPicker);
@@ -273,7 +282,7 @@ $('persistBtn').onclick=async()=>{const ok=await navigator.storage?.persist?.().
 async function crawl(start,limit){
  for(const k of Object.keys(rules))delete rules[k];
  const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(),seen=new Set([start]),texts=[];
- let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host,challenged=false,textBytes=0,full=false,chk=0;cs={todo,seen,saved,host,start,pages:new Map(),failed:new Set(),html:new Map(),auto:false};prio.clear();showPicker();cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
+ let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host,challenged=false,textBytes=0,full=false,chk=0;pHist=[];pPos=-1;cs={todo,seen,saved,host,start,pages:new Map(),failed:new Set(),html:new Map(),auto:false};prio.clear();showPicker();cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
  while(todo.length&&!stopped&&total<limit){
   if(inBrowser&&count>=chk+15){chk=count;const e=await navigator.storage?.estimate?.().catch(()=>null);if(e?.quota){if(limit===Infinity)$('bar').value=e.usage/e.quota;if(e.quota-e.usage<30e6+textBytes){full=true;log('This device is almost out of space, so downloading stopped here. The pages saved so far will still work.');break}}}
   todo.sort((a,b)=>pr(b)-pr(a)||a.depth-b.depth||a.isPage-b.isPage);const job=todo.shift(),{url,depth}=job;let name,w;
