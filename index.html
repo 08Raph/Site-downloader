@@ -14,13 +14,16 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 #vframe{flex:1;border:0;width:100%;background:#fff}
 #toast{position:fixed;left:50%;bottom:1.5rem;transform:translateX(-50%);background:#132a3a;color:#fff;padding:.6rem 1rem;border-radius:10px;z-index:60}#toast[hidden]{display:none}
 .rows{max-height:22rem;overflow:auto}.rows li{display:flex;gap:.6rem;align-items:center;padding:.45rem .7rem;margin:.3rem 0;cursor:pointer;border:2px solid transparent}.rows li.pick{border-color:var(--go)}.rows li span{flex:1;word-break:break-all;font-size:14px}.rows li small{white-space:nowrap;opacity:.8}
+#pickView{position:fixed;inset:0;z-index:55;display:flex;flex-direction:column;background:var(--bg)}#pickView[hidden]{display:none}
+#pbar{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:max(.4rem,env(safe-area-inset-top)) .6rem .4rem}#pbar button{margin:0}#ptitle{flex:1;min-width:8rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#phint{margin:0;padding:0 .6rem .4rem;font-size:14px}#pframe{flex:1;border:0;width:100%;background:#fff}
 .inline{display:flex;gap:.5rem}.inline input{flex:1}.inline button{margin:0}
 </style></head><body>
 <h1>Offline Site Saver</h1>
 <p><button id="tabGet" class="tab on">Download</button><button id="tabSaved" class="tab">Saved</button><button id="tabSet" class="tab">Settings</button></p>
 <section id="savedView" hidden><h2>Saved sites</h2><button id="lockNow" class="ghost" hidden>Lock now</button><ul id="list"></ul></section>
 <section id="getView">
-<p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser, up to 1 GB, with its scripts turned off. Without a relay, many sites block the download.</p>
+<p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser (as big as your free space allows), with its scripts turned off. Without a relay, many sites block the download.</p>
 <label>Website<input id="url" placeholder="example.com"></label>
 <details><summary><b>Advanced: relay and verification</b></summary><label>Relay address (needed for most websites)<input id="relay" placeholder="https://name.workers.dev/?key=your-password" autocapitalize="off" autocorrect="off"></label>
 <label>Verification cookie (optional, relay only, remembered on this device)<input id="cookie" type="password" placeholder="cf_clearance=..." autocapitalize="off" autocorrect="off" autocomplete="off"></label>
@@ -28,11 +31,13 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <label>Max GB<input id="gb" type="number" value="25" min="0.001" step="any"></label>
 <p><label><input type="checkbox" id="nolimit" style="display:inline;width:auto"> No size limit: keep downloading until the website is done or this device runs out of space</label></p>
 <p><label><input type="checkbox" id="choose" checked style="display:inline;width:auto"> While downloading, let me choose pages to download first</label></p>
+<p><label><input type="checkbox" id="strict" checked style="display:inline;width:auto"> Maximum privacy: only connect to websites through my relay, so they never see this device's IP address (the cookie and user agent fields are ignored)</label></p>
 <p><label><input type="checkbox" id="private" style="display:inline;width:auto"> Private mode: don't remember anything (relay, cookie, website) or keep messages</label></p>
 <p><label><input type="checkbox" id="archive" checked style="display:inline;width:auto"> If a page is blocked, use the Internet Archive copy (older, but needs no verification)</label></p>
 <p><label><input type="checkbox" id="clean" checked style="display:inline;width:auto"> Save only what the page needs: skip ads, trackers and scripts (recommended)</label></p>
 <p><label><input type="checkbox" id="bg" checked style="display:inline;width:auto"> Keep downloading when I leave the app (keeps the screen awake and notifies me when done)</label></p>
 <details id="verify"><summary><b>Site says "verify you are human"? (iPad / iPhone)</b></summary>
+<p><b>Privacy note:</b> this method visits the site in Safari over your own connection, so the site sees your IP address. Turn on iCloud Private Relay or a VPN first if that matters.</p>
 <p>This tool never solves the check for you. You pass it yourself in Safari, then a bookmark saves the site from that same verified tab (same cookies, same connection), and hands it to this app.</p>
 <ol><li>Tap <b>Copy bookmark code</b> below.</li><li>Bookmark this page in Safari (Share &gt; Add Bookmark). Then edit that bookmark and replace its address with the copied code.</li><li>Open the protected site in Safari and pass the check.</li><li>Tap the bookmark (address bar &gt; Favorites). Wait until it says Ready, tap <b>Send</b>. This app opens and finishes the save.</li></ol>
 <p>Pictures hosted on other domains need the relay address above, or they stay online-only. The code is below too, in case copying is blocked.</p>
@@ -42,7 +47,8 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <button id="testRelay">Test relay</button><button id="pick">Choose folder</button><button id="go">Download</button><button id="stop" disabled>Stop</button>
 <p id="status" role="status">Choose an empty folder to start.</p><progress id="bar" value="0" max="1"></progress><pre id="log"></pre>
 <details id="pickPanel" open hidden><summary><b>Choose pages to download first</b></summary>
-<p>Tap any page to put it first in line (pick as many as you like). Its pictures and styles are saved right after it, so it opens complete. Everything else keeps downloading after your picks.</p>
+<p><button id="pickSite" disabled>Open the website and tap pages to pick</button></p>
+<p>Or tap any page in this list to put it first in line (pick as many as you like). Its pictures and styles are saved right after it, so it opens complete. Everything else keeps downloading after your picks.</p>
 <div class="inline"><input id="addUrl" placeholder="Paste a page address from this website" autocapitalize="off" autocorrect="off"><button id="addBtn">Add</button></div>
 <label>Search found pages<input id="pageFind" placeholder="Type part of a page name" autocapitalize="off" autocorrect="off"></label>
 <p id="pickCount"></p><ul id="pageList" class="rows"></ul></details>
@@ -56,6 +62,9 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <h2>Storage</h2><p id="useText">Checking...</p><progress id="useBar" value="0" max="1"></progress><ul id="useList"></ul>
 <button id="useRefresh" class="ghost">Refresh</button><button id="persistBtn" class="ghost">Protect saved sites from being cleared</button><p id="persistMsg" role="status"></p>
 <h2>Data</h2><button id="erase" class="ghost">Erase app data</button><p id="pwMsg" role="status"></p></section>
+<div id="pickView" hidden><div id="pbar"><button id="pback" class="ghost" aria-label="Back" disabled>&#8592;</button><span id="ptitle"></span>
+<button id="pmPick" class="tab on">&#9733; Pick</button><button id="pmGo" class="tab">Browse</button><button id="pclose" aria-label="Close and return to the download">Done</button></div>
+<p id="phint"></p></div>
 <div id="viewer" hidden><div id="vbar"><button id="vback" aria-label="Back to the previous page" disabled>&#8592;</button><span id="vtitle"></span><button id="vclose" aria-label="Close website and return to the app">&#10005;</button></div></div>
 <div id="toast" hidden></div>
 <script>
@@ -87,11 +96,11 @@ function page(text,base,fn){
 const pre=new Map();let preOrigin='';
 const fromPre=u=>{const v=pre.get(u);return v?new Response(v.b,{status:200,headers:{'content-type':v.t,'x-final-url':v.f||u}}):null};
 const rules={},cookieHosts=new Set(),CHALLENGE=/just a moment|_cf_chl_opt|orchestrate\/(chl_page|jsch)|cf-turnstile|verify you are human|are you a robot|captcha|attention required|checking your browser|ddos-guard|px-captcha/i,SOFT=/<title>[^<]*(just a moment|attention required|verify you are human|security check|checking your browser)|_cf_chl_opt|orchestrate\/(chl_page|jsch)/i;
-async function get(url){const relay=$('relay').value.trim(),opt={signal:ctl.signal,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'};
- if(!relay)return fetch(url,opt);
+async function get(url){const relay=$('relay').value.trim(),strict=$('strict').checked,opt={signal:ctl.signal,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'};
+ if(!relay){if(strict)throw new Error('Maximum privacy is on, so this app will not connect without your relay');return fetch(url,opt)}
  let u;try{u=new URL(relay)}catch{throw new Error('the relay address is not a valid web address (it must start with https://)')}u.searchParams.set('url',url);
  const c=$('cookie').value.trim(),a=$('ua').value.trim();
- if((c||a)&&cookieHosts.has(new URL(url).hostname)){opt.headers={};if(c)opt.headers['X-Cookie']=c;if(a)opt.headers['X-UA']=a}
+ if(!strict&&(c||a)&&cookieHosts.has(new URL(url).hostname)){opt.headers={};if(c)opt.headers['X-Cookie']=c;if(a)opt.headers['X-UA']=a}
  let r;try{r=await fetch(u,opt)}catch(e){if(e.name==='AbortError')throw e;
   let up=false;try{await fetch(u,{mode:'no-cors',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:ctl.signal});up=true}catch{}
   if(ctl.signal.aborted)throw e;
@@ -197,7 +206,7 @@ const tab=v=>{for(const[k,id]of[['get','getView'],['saved','savedView'],['set','
  if(v==='saved'){$('lockNow').hidden=!(!locked&&pwData());showSaved()}if(v==='set'){refreshSet();showUsage()}};
 $('tabGet').onclick=()=>tab('get');$('tabSaved').onclick=()=>tab('saved');$('tabSet').onclick=()=>tab('set');
 addEventListener('pageshow',()=>{if(!$('savedView').hidden)showSaved()});
-const prio=new Set();let cs={pages:new Map(),saved:new Map(),failed:new Set(),todo:[],seen:new Set()},pickTimer;
+const prio=new Set();let cs={pages:new Map(),saved:new Map(),failed:new Set(),todo:[],seen:new Set(),html:new Map()},pickTimer;
 const pr=j=>prio.has(j.url)||j.fromPrio?1:0;
 const pagePath=u=>{try{const x=new URL(u);return decodeURIComponent(x.pathname+x.search)||'/'}catch{return u}};
 function pagesHtml(){const list=$('pageList'),q=$('pageFind').value.trim().toLowerCase();list.textContent='';
@@ -207,11 +216,41 @@ function pagesHtml(){const list=$('pageList'),q=$('pageFind').value.trim().toLow
   sp.textContent=pagePath(u);const pick=prio.has(u);li.classList.toggle('pick',pick);
   st.textContent=cs.saved.has(u)?'✓ Saved':cs.failed.has(u)?'Could not save':pick?(cs.over?'Not saved':'★ First in line'):'Tap to pick';
   li.onclick=()=>{if(cs.over)return;togglePick(u)};li.append(sp,st);list.append(li)}
- const done=[...prio].filter(u=>cs.saved.has(u)).length;
+ const done=[...prio].filter(u=>cs.saved.has(u)).length;$('pickSite').disabled=!(busy&&!cs.over&&cs.html.has(cs.start));
  $('pickCount').textContent=`${cs.pages.size} pages found. ${prio.size} picked, ${done} of them saved.`+(shown.length>300?` Showing 300 of ${shown.length}, search to find more.`:'')}
 function togglePick(u){if(prio.has(u))prio.delete(u);else{prio.add(u);
-  if(!cs.seen.has(u)){cs.seen.add(u);cs.todo.push({url:u,depth:1,isPage:1,tries:0})}}pagesHtml()}
-function showPicker(){const on=$('choose').checked&&busy;$('pickPanel').hidden=!(on||(cs.over&&prio.size));clearInterval(pickTimer);
+  if(!cs.seen.has(u)){cs.seen.add(u);cs.todo.push({url:u,depth:1,isPage:1,tries:0})}}pagesHtml();markLinks()}
+// Pick popup: shows a downloaded page with nothing loaded from the internet; tapping a link picks it.
+let pMode='pick',pStack=[],pTimer;
+const sameHost=u=>{try{return new URL(u).host===cs.host}catch{return false}};
+function autoPick(){if(cs.auto||!$('choose').checked||document.hidden||!$('viewer').hidden)return;cs.auto=true;openPick(cs.start)}
+function openPick(u,back){const h=cs.html.get(u);if(!h){toast('That page is not downloaded yet.');return}
+ if(!back&&pStack[pStack.length-1]!==u)pStack.push(u);$('pback').disabled=pStack.length<2;
+ const fn=(x,kind)=>kind==='page'?x:(inBrowser&&cs.saved.has(x)?cs.saved.get(x):'data:,');
+ let html=page(h.text,h.final,fn);
+ const head=`<base href="${new URL(`saved/${current}/files/`,location.href).href}"><meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; style-src 'self' 'unsafe-inline' data:; script-src 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>a.oss-pick{outline:3px solid #0b6e69!important;background:#ffe866!important;color:#000!important}a.oss-saved{text-decoration:underline 3px #27a59d!important}</style>`;
+ html=/<head[^>]*>/i.test(html)?html.replace(/<head[^>]*>/i,m=>m+head):head+html;
+ $('pframe')?.remove();const f=document.createElement('iframe');f.id='pframe';f.title='Pick pages';f.setAttribute('sandbox','allow-same-origin');
+ f.onload=()=>{const d=f.contentDocument;if(!d)return;$('ptitle').textContent=d.title||pagePath(u);d.addEventListener('click',e=>pickClick(e,u),true);markLinks()};
+ f.srcdoc=html;$('pickView').append(f);$('pickView').hidden=false;document.body.style.overflow='hidden';setMode(pMode);
+ clearInterval(pTimer);pTimer=setInterval(markLinks,2000)}
+function pickClick(e,from){const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;e.preventDefault();e.stopPropagation();
+ let u;try{u=new URL(a.getAttribute('href'),from);u.hash=''}catch{return}if(!/^https?:$/.test(u.protocol))return;u=u.href;
+ if(u.startsWith(location.origin)){return}
+ if(!sameHost(u)){toast('That link goes to a different website.');return}
+ if(pMode==='go'){if(cs.html.has(u)){openPick(u);return}if(!prio.has(u))togglePick(u);toast('Not downloaded yet. Picked it, so it comes next.');return}
+ togglePick(u);toast(prio.has(u)?`★ Picked: ${pagePath(u)}`:`Removed: ${pagePath(u)}`)}
+function markLinks(){const f=$('pframe'),d=f?.contentDocument;if(!d||$('pickView').hidden)return;let base;
+ for(const a of d.querySelectorAll('a[href]')){let u;try{u=new URL(a.getAttribute('href'),pStack[pStack.length-1]);u.hash='';u=u.href}catch{continue}
+  a.classList.toggle('oss-pick',prio.has(u));a.classList.toggle('oss-saved',cs.saved.has(u))}
+ const done=[...prio].filter(u=>cs.saved.has(u)).length;
+ $('phint').textContent=pMode==='pick'?`Tap links to pick them (yellow = picked, green underline = already saved). ${prio.size} picked, ${done} saved.`:'Tap links to move around the pages downloaded so far. Pages not downloaded yet get picked.'}
+function setMode(m){pMode=m;$('pmPick').classList.toggle('on',m==='pick');$('pmGo').classList.toggle('on',m==='go');markLinks()}
+function closePick(){clearInterval(pTimer);$('pickView').hidden=true;$('pframe')?.remove();pStack=[];if($('viewer').hidden)document.body.style.overflow='';pagesHtml()}
+$('pmPick').onclick=()=>setMode('pick');$('pmGo').onclick=()=>setMode('go');$('pclose').onclick=closePick;
+$('pback').onclick=()=>{if(pStack.length<2)return;pStack.pop();openPick(pStack[pStack.length-1],true)};
+$('pickSite').onclick=()=>{pStack=[];openPick(cs.start)};
+function showPicker(){const on=$('choose').checked&&busy;$('pickSite').disabled=!(on&&!cs.over&&cs.html.has(cs.start));if(cs.over)closePick();$('pickPanel').hidden=!(on||(cs.over&&prio.size));clearInterval(pickTimer);
  if(on&&!cs.over)pickTimer=setInterval(()=>{if(!$('pickPanel').hidden&&$('pickPanel').open&&!document.hidden)pagesHtml()},1500);pagesHtml()}
 $('pageFind').oninput=pagesHtml;$('choose').addEventListener('change',showPicker);
 $('addBtn').onclick=()=>{let v=$('addUrl').value.trim();if(!v||!busy||cs.over)return;
@@ -234,13 +273,13 @@ $('persistBtn').onclick=async()=>{const ok=await navigator.storage?.persist?.().
 async function crawl(start,limit){
  for(const k of Object.keys(rules))delete rules[k];
  const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(),seen=new Set([start]),texts=[];
- let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host,challenged=false,textBytes=0,full=false,chk=0;cs={todo,seen,saved,host,pages:new Map(),failed:new Set()};prio.clear();showPicker();cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
+ let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host,challenged=false,textBytes=0,full=false,chk=0;cs={todo,seen,saved,host,start,pages:new Map(),failed:new Set(),html:new Map(),auto:false};prio.clear();showPicker();cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
  while(todo.length&&!stopped&&total<limit){
   if(inBrowser&&count>=chk+15){chk=count;const e=await navigator.storage?.estimate?.().catch(()=>null);if(e?.quota){if(limit===Infinity)$('bar').value=e.usage/e.quota;if(e.quota-e.usage<30e6+textBytes){full=true;log('This device is almost out of space, so downloading stopped here. The pages saved so far will still work.');break}}}
   todo.sort((a,b)=>pr(b)-pr(a)||a.depth-b.depth||a.isPage-b.isPage);const job=todo.shift(),{url,depth}=job;let name,w;
   try{
    if(!pre.has(url)&&!await allowed(url)){log('Blocked by robots.txt: '+url);continue}
-   let r=fromPre(url),viaArchive=false;if(!r){await new Promise(f=>setTimeout(f,200));r=await get(url)}
+   let r=fromPre(url),viaArchive=false;if(!r){await new Promise(f=>setTimeout(f,$('strict').checked?300+Math.random()*900:200));r=await get(url)}
    if(r.status===429&&++job.tries<5){log('Site asked to slow down, waiting...');await new Promise(f=>setTimeout(f,5000*job.tries));todo.push(job);continue}
    if(!r.ok){let blocked=r.headers.get('cf-mitigated')==='challenge';
     if(!blocked&&[403,429,503].includes(r.status)&&/html/i.test(r.headers.get('content-type')||''))blocked=CHALLENGE.test((await r.text()).slice(0,60000));
@@ -259,7 +298,7 @@ async function crawl(start,limit){
    await w.close();w=null;total+=got;count++;saved.set(url,name);saved.set(final,name);log(`Saved (${depth} clicks away)${pr(job)?' [your pick]':''}: ${url}`);if(job.isPage||url===start)cs.done=(cs.done||0)+1;
    if(isText){let dec;try{dec=new TextDecoder(header.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8')}catch{dec=new TextDecoder()}
     const text=dec.decode(await new Blob(chunks).arrayBuffer());if(type==='text/html'&&text.length<30000&&SOFT.test(text)){await files.removeEntry(name).catch(()=>{});saved.delete(url);saved.delete(final);total-=got;count--;challenged=true;log('Human verification page skipped: '+url);if(url===start)todo.length=0;continue}
-    texts.push({name,final,type,text});textBytes+=text.length*2;
+    texts.push({name,final,type,text});textBytes+=text.length*2;if(type==='text/html'){cs.html.set(url,{text,final});cs.html.set(final,{text,final});if(url===start)autoPick()}
     const found=(u,kind)=>{if(isAd(u))return;const isPage=kind==='page'?1:0;if(pre.size&&new URL(u).origin===preOrigin&&!pre.has(u))return;if(isPage&&new URL(u).host===host&&!cs.pages.has(u))cs.pages.set(u,1);if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0,fromPrio:!isPage&&pr(job)>0})}};
     type==='text/css'?css(text,final,found):page(text,final,found)}
   }catch(e){
@@ -277,7 +316,7 @@ async function crawl(start,limit){
 if(challenged)log('Note: this tool cannot pass a human check by itself. On iPad, open the "Site says verify you are human" box above: you pass the check in Safari and a bookmark saves from that tab. (Copying a cf_clearance cookie into the fields above rarely works: it is hidden from scripts and tied to your IP address, which the relay does not share.)')}
 $('pick').onclick=async()=>{if(!window.showDirectoryPicker){$('status').textContent='Use Chrome or Edge on a computer.';return}
  try{dir=await showDirectoryPicker({mode:'readwrite'});$('status').textContent='Folder: '+dir.name}catch{}};
-const KEYS=['relay','url','gb','cookie','ua'],CHK=['archive','clean','bg','nolimit','choose'];
+const KEYS=['relay','url','gb','cookie','ua'],CHK=['archive','clean','bg','nolimit','choose','strict'];
 const forget=()=>{try{for(const k of[...KEYS,...CHK])localStorage.removeItem(k)}catch{}};
 const save=()=>{if($('private').checked)return;try{for(const k of KEYS)localStorage.setItem(k,$(k).value.trim());for(const k of CHK)localStorage.setItem(k,$(k).checked?'1':'0')}catch{}};
 for(const id of[...KEYS,...CHK])for(const ev of['input','change'])$(id).addEventListener(ev,save);
@@ -292,7 +331,8 @@ $('erase').onclick=async()=>{if(busy){$('pwMsg').textContent='Press Stop first.'
 $('go').onclick=async()=>{if(busy)return;if($('private').checked)forget();else save();let url=$('url').value.trim();const limit=$('nolimit').checked?Infinity:Number($('gb').value)*1e9;
  if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
  try{url=new URL(url).href.split('#')[0];if((!dir&&!inBrowser)||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number (or tick No size limit), and choose a folder.';return}
- if(($('cookie').value.trim()||$('ua').value.trim())&&!$('relay').value.trim()){$('status').textContent='The verification cookie and user agent only work with a relay address.';return}
+ if($('strict').checked&&!$('relay').value.trim()){$('status').textContent='Maximum privacy is on: add your relay address (Advanced) so websites never see your IP address, or untick Maximum privacy.';return}
+ if(!$('strict').checked&&($('cookie').value.trim()||$('ua').value.trim())&&!$('relay').value.trim()){$('status').textContent='The verification cookie and user agent only work with a relay address.';return}
  busy=true;stopped=false;ctl=new AbortController();if($('bg').checked){keepAlive(true);try{if(window.Notification&&Notification.permission==='default')Notification.requestPermission()}catch{}}$('log').textContent='';$('bar').value=0;$('go').disabled=$('pick').disabled=true;$('stop').disabled=false;
  try{let meta;if(inBrowser){await navigator.storage?.persist?.();current=Date.now().toString(36);meta={url,date:Date.now(),bytes:0};dir=await browserFolder(current);await setMeta(current,meta)}
   await crawl(url,limit);pre.clear();

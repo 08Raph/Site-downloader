@@ -1,5 +1,9 @@
 // Your private relay for Offline Site Saver (Cloudflare Worker).
 const KEY = 'CHANGE-ME'; // put your own long random password here (letters and numbers)
+// Privacy: websites only ever see Cloudflare's address, never yours. This relay sends nothing about you:
+// no IP, no referrer, no origin, no language, no cookies (unless you paste one), and a common browser user agent.
+// For extra privacy, turn OFF logs for this worker (Settings > Observability) so no list of visited addresses is kept.
+const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15';
 const related = (a, b) => a === b || a.endsWith('.' + b) || b.endsWith('.' + a);
 export default {
   async fetch(req) {
@@ -18,13 +22,13 @@ export default {
     // Optional: a cookie and user agent from a browser where YOU passed the site's human check.
     // Cookies are only sent to the site you asked for, never to other hosts it redirects to.
     // Cookies the site sets during redirects are kept for the rest of that one request.
-    const cookie = req.headers.get('X-Cookie'), ua = req.headers.get('X-UA') || 'OfflineSiteSaver/1.4 (personal use)';
+    const cookie = req.headers.get('X-Cookie'), ua = req.headers.get('X-UA') || UA;
     const jar = [];
     try {
       let url = target, r;
       for (let i = 0; i < 6; i++) {
         const mine = related(url.hostname, target.hostname);
-        const h = { 'User-Agent': ua };
+        const h = { 'User-Agent': ua, 'Accept': '*/*', 'Accept-Language': 'en-US,en;q=0.9' };
         const parts = mine ? [...(cookie ? [cookie] : []), ...jar] : [];
         if (parts.length) h.Cookie = parts.join('; ');
         r = await fetch(url, { headers: h, redirect: 'manual' });
@@ -44,6 +48,8 @@ export default {
       if (!r.headers.has('Content-Encoding') && r.headers.has('Content-Length')) headers.set('Content-Length', r.headers.get('Content-Length'));
       headers.set('X-Final-URL', url.href);
       headers.set('Content-Security-Policy', 'sandbox');
+      headers.set('Referrer-Policy', 'no-referrer');
+      headers.set('Cache-Control', 'no-store');
       return new Response(r.body, { status: r.status, headers });
     } catch { return fail('Could not reach the site', 502); }
   }
