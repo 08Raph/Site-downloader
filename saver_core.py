@@ -7,11 +7,11 @@ Saves a website to a folder using a REAL Chrome/Chromium window.
 - It follows robots.txt and only saves pages from the site you enter.
 It does not solve CAPTCHAs, hide that it is automated, or use proxies.
 """
-import hashlib, html, os, queue, re, threading, time
+import hashlib, html, os, queue, re, sys, threading, time
 from urllib.parse import urljoin, urlparse, urldefrag, quote
 from urllib.robotparser import RobotFileParser
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+APP_DIR = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.abspath(__file__))
 PROFILE = os.path.join(APP_DIR, 'browser-profile')  # keeps your passed checks between runs
 
 EXT = {'text/html': 'html', 'text/css': 'css', 'text/javascript': 'js', 'application/javascript': 'js',
@@ -31,8 +31,25 @@ CSS_RE = re.compile(r'''url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)
 WAYBACK = 'https://archive.org/wayback/available?url='
 TAG_LINK = re.compile(r'<link\b[^>]*>', re.I)
 SKIP = ('#', 'data:', 'mailto:', 'tel:', 'javascript:', 'blob:')
+# Ads and trackers: never requested, never saved ("clean" mode). Scripts are also not saved:
+# the saved copy is a finished snapshot, so they would only be dead weight.
+AD_RE = re.compile(
+    r'^https?://(?:[^/]*\.)?(?:doubleclick\.net|googlesyndication\.com|googletagmanager\.com|googletagservices\.com|'
+    r'googleadservices\.com|google-analytics\.com|adservice\.google\.[a-z.]+|facebook\.net|hotjar\.com|taboola\.com|'
+    r'outbrain\.com|scorecardresearch\.com|quantserve\.com|quantcast\.com|criteo\.(?:com|net)|adnxs\.com|'
+    r'amazon-adsystem\.com|pubmatic\.com|rubiconproject\.com|openx\.net|moatads\.com|mixpanel\.com|segment\.(?:io|com)|'
+    r'clarity\.ms|newrelic\.com|nr-data\.net|sentry\.io|optimizely\.com|adsrvr\.org|casalemedia\.com|smartadserver\.com|'
+    r'bidswitch\.net|teads\.tv|revcontent\.com|mgid\.com|2mdn\.net|serving-sys\.com|adform\.net|addthis\.com|'
+    r'sharethis\.com|onesignal\.com|crazyegg\.com|fullstory\.com|mouseflow\.com|chartbeat\.com|parsely\.com|'
+    r'onetrust\.com|cookielaw\.org|cookiebot\.com|trustarc\.com)(?:[:/?#]|$)|/(?:ads|adserver|adframe|analytics|tracking|beacon)[/.?]',
+    re.I)
+KEEP_TYPES = ('stylesheet', 'image', 'font', 'media')
 
-EXTRACT_JS = r"""() => {
+
+def is_ad(url):
+    return bool(AD_RE.search(url))
+
+EXTRACT_JS = r"""(clean) => {
  const SKIP=/^(#|data:|mailto:|tel:|javascript:|blob:)/i;
  const abs=v=>{v=(v||'').trim();if(!v||SKIP.test(v))return v;try{return new URL(v,document.baseURI).href}catch{return v}};
  for(const e of document.querySelectorAll('img,source,video,audio,iframe'))
@@ -45,6 +62,7 @@ EXTRACT_JS = r"""() => {
  const links=[...document.querySelectorAll('a[href],area[href]')].map(a=>a.getAttribute('href')).filter(h=>h&&!SKIP.test(h.trim()));
  const media=[...document.querySelectorAll('video[src],audio[src],video source[src],audio source[src]')].map(e=>e.getAttribute('src'));
  document.querySelectorAll('script,base,meta[http-equiv]').forEach(e=>e.remove());
+ if(clean)document.querySelectorAll('noscript,iframe,ins.adsbygoogle,[data-ad-slot],[data-ad-client],[id^=div-gpt-ad],[id^=google_ads],[class~=advert],[class~=advertisement],[class~=ad-slot],[class~=ad-container],img[width="1"][height="1"],link[rel=preconnect],link[rel=dns-prefetch],link[rel=prefetch],link[rel~=modulepreload],link[rel=preload][as=script]').forEach(e=>e.remove());
  document.querySelectorAll('[integrity],[crossorigin]').forEach(e=>{e.removeAttribute('integrity');e.removeAttribute('crossorigin')});
  document.querySelectorAll('video,audio').forEach(e=>e.setAttribute('controls',''));
  const m=document.createElement('meta');m.setAttribute('charset','utf-8');document.head.prepend(m);
@@ -60,8 +78,8 @@ def site_of(url):
 
 
 class Saver:
-    def __init__(self, start, out, limit_bytes, max_pages, log, status, cancelled, headless=False, profile=PROFILE, archive=True):
-        self.headless, self.profile, self.archive = headless, profile, archive
+    def __init__(self, start, out, limit_bytes, max_pages, log, status, cancelled, headless=False, profile=PROFILE, archive=True, clean=True):
+        self.headless, self.profile, self.archive, self.clean = headless, profile, archive, clean
         self.start, self.out, self.limit, self.max_pages = start, out, limit_bytes, max_pages
         self.log, self.status, self.cancelled = log, status, cancelled
         self.files = os.path.join(out, 'files')
@@ -146,7 +164,8 @@ class Saver:
     def take(self, got):
         for r in list(got):
             try:
-                if r.request.resource_type == 'document' or r.status != 200:
+                if r.request.resource_type == 'document' or r.status != 200 or (
+                        self.clean and (r.request.resource_type not in KEEP_TYPES or is_ad(r.url))):
                     continue
                 u = urldefrag(r.url)[0]
                 if u in self.saved or not u.startswith('http'):
@@ -195,7 +214,7 @@ class Saver:
             page.wait_for_load_state('networkidle', timeout=5000)
         except Exception:
             pass
-        data = page.evaluate(EXTRACT_JS)
+        data = page.evaluate(EXTRACT_JS, self.clean)
         self.take(got)
         for m in data['media']:
             m = urldefrag(m)[0]
@@ -235,7 +254,7 @@ class Saver:
 
     def fetch_asset(self, ctx, url, deep=True):
         url = urldefrag(url)[0]
-        if not url.startswith('http') or url in self.saved or self.full:
+        if not url.startswith('http') or url in self.saved or self.full or (self.clean and is_ad(url)):
             return
         r = None
         try:
@@ -331,7 +350,7 @@ class Saver:
             for l in links:
                 u = urldefrag(l)[0]
                 p = urlparse(u)
-                if p.scheme not in ('http', 'https') or u in seen or site_of(u) != self.site:
+                if p.scheme not in ('http', 'https') or u in seen or site_of(u) != self.site or (self.clean and is_ad(u)):
                     continue
                 seen.add(u)
                 todo.append((u, depth, 'file') if DOWNLOAD_RE.search(p.path) else (u, depth + 1, 'page'))
@@ -405,6 +424,8 @@ class Saver:
                 except Exception:
                     ctx = p.chromium.launch_persistent_context(self.profile, headless=False, no_viewport=True)
             try:
+                if self.clean:  # ads and trackers are never even requested
+                    ctx.route('**/*', lambda route: route.abort() if is_ad(route.request.url) else route.continue_())
                 page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 got = []
                 page.on('response', lambda r: got.append(r))
