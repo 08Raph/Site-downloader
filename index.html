@@ -63,7 +63,7 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <button id="useRefresh" class="ghost">Refresh</button><button id="persistBtn" class="ghost">Protect saved sites from being cleared</button><p id="persistMsg" role="status"></p>
 <h2>Data</h2><button id="erase" class="ghost">Erase app data</button><p id="pwMsg" role="status"></p></section>
 <div id="pickView" hidden><div id="pbar"><button id="pback" class="ghost" aria-label="Back" disabled>&#8592;</button><button id="pfwd" class="ghost" aria-label="Forward" disabled>&#8594;</button><span id="ptitle"></span>
-<button id="pmPick" class="tab on">&#9733; Pick</button><button id="pmGo" class="tab">Browse</button><button id="pclose" aria-label="Close and return to the download">Done</button></div>
+<button id="pHere">&#9733; Pick this page</button><button id="pclose" aria-label="Close and return to the download">Done</button></div>
 <p id="phint"></p></div>
 <div id="viewer" hidden><div id="vbar"><button id="vback" aria-label="Back to the previous page" disabled>&#8592;</button><button id="vfwd" aria-label="Forward" disabled>&#8594;</button><span id="vtitle"></span><button id="vclose" aria-label="Close website and return to the app">&#10005;</button></div></div>
 <div id="toast" hidden></div>
@@ -223,7 +223,21 @@ function togglePick(u){if(prio.has(u))prio.delete(u);else{prio.add(u);
   if(!cs.seen.has(u)){cs.seen.add(u);cs.todo.push({url:u,depth:1,isPage:1,tries:0})}}pagesHtml();markLinks()}
 // Pick popup: shows a downloaded page with nothing loaded from the internet.
 // Scripts are off inside it, so each link points at a hidden frame inside the page; the app watches that frame to see which link was tapped.
-let pMode='pick',pHist=[],pPos=-1,pTimer,pScroll=0;
+let pHist=[],pPos=-1,pTimer,pLoading=false;const peek=new Map();
+const fromPeek=u=>{const v=peek.get(u);if(!v)return null;peek.delete(u);return new Response(v.b,{status:200,headers:{'content-type':v.t,'x-final-url':v.f}})};
+async function loadPage(u){if(cs.html.has(u)){goPick(u);return}if(pLoading)return;if(!busy||cs.over){toast('The download has finished.');return}
+ pLoading=true;$('phint').textContent='Opening '+pagePath(u)+' ...';
+ try{const r=await get(u);if(!r.ok){await r.body?.cancel().catch(()=>{});throw new Error('the site answered '+r.status)}
+  const t=r.headers.get('content-type')||'',final=(r.headers.get('x-final-url')||r.url||u).split('#')[0];
+  if(!/html/i.test(t)){await r.body?.cancel().catch(()=>{});throw new Error('it is a file, not a page. Tap ★ Pick this page on a page that links to it')}
+  if(!sameHost(final))throw new Error('it moves to a different website');
+  const b=await r.arrayBuffer();let dec;try{dec=new TextDecoder(t.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8')}catch{dec=new TextDecoder()}
+  const text=dec.decode(b);if(SOFT.test(text.slice(0,30000)))throw new Error('the site asked for a human check on this page');
+  cs.html.set(u,{text,final});if(!cs.saved.has(u))peek.set(u,{b,t,f:final});pLoading=false;goPick(u)}
+ catch(e){pLoading=false;toast('Could not open that page: '+e.message);markLinks()}}
+function curPage(){return pHist[pPos]}
+function updateHere(){const u=curPage(),b=$('pHere');if(!u)return;
+ if(cs.saved.has(u)){b.textContent='✓ Already saved';b.disabled=true}else{b.disabled=false;b.textContent=prio.has(u)?'★ Picked (tap to undo)':'★ Pick this page'}}
 const sameHost=u=>{try{return new URL(u).host===cs.host}catch{return false}};
 const pickURL=u=>new URL('oss-pick.html?u='+encodeURIComponent(u),location.href).href;
 const fromPick=h=>{try{const x=new URL(h);return x.pathname.endsWith('/oss-pick.html')?x.searchParams.get('u'):null}catch{return null}};
@@ -239,23 +253,22 @@ function openPick(u){const h=cs.html.get(u);if(!h){toast('That page is not downl
  $('pframe')?.remove();const f=document.createElement('iframe');f.id='pframe';f.title='Pick pages';f.setAttribute('sandbox','allow-same-origin');
  f.onload=()=>{const d=f.contentDocument;if(!d)return;$('ptitle').textContent=d.title||pagePath(u);
   d.querySelectorAll('a[href]').forEach(a=>{if(fromPick(a.href))a.target='osspick'});markLinks()};
- f.srcdoc=html;$('pickView').append(f);$('pickView').hidden=false;document.body.style.overflow='hidden';setMode(pMode);
+ f.srcdoc=html;$('pickView').append(f);$('pickView').hidden=false;document.body.style.overflow='hidden';markLinks();
  clearInterval(pTimer);let tick=0;pTimer=setInterval(()=>{watchTap();if(++tick%8===0)markLinks()},250)}
 function watchTap(){let cw;try{cw=$('pframe')?.contentDocument?.querySelector('iframe[name=osspick]')?.contentWindow}catch{return}if(!cw)return;
  let href;try{href=cw.location.href}catch{return}const u0=fromPick(href);if(!u0)return;
  try{cw.location.replace('about:blank')}catch{}tapped(u0)}
 function tapped(raw){let u;try{u=new URL(raw);u.hash='';u=u.href}catch{return}
  if(!sameHost(u)){toast('That link goes to a different website.');return}
- if(pMode==='go'){if(cs.html.has(u)){goPick(u);return}if(!prio.has(u))togglePick(u);toast('Not downloaded yet. Picked it, so it comes next.');return}
- togglePick(u);toast(prio.has(u)?`★ Picked: ${pagePath(u)}`:`Removed: ${pagePath(u)}`)}
+ loadPage(u)}
 function markLinks(){const d=$('pframe')?.contentDocument;if(!d||$('pickView').hidden)return;
  for(const a of d.querySelectorAll('a[href]')){const r=fromPick(a.href);if(!r)continue;let u;try{u=new URL(r);u.hash='';u=u.href}catch{continue}
   a.classList.toggle('oss-pick',prio.has(u));a.classList.toggle('oss-saved',cs.saved.has(u))}
  const done=[...prio].filter(u=>cs.saved.has(u)).length;
- $('phint').textContent=pMode==='pick'?`Tap links to pick them (yellow = picked, green underline = already saved). ${prio.size} picked, ${done} saved.`:'Tap links to move around the pages downloaded so far. Pages not downloaded yet get picked.'}
-function setMode(m){pMode=m;$('pmPick').classList.toggle('on',m==='pick');$('pmGo').classList.toggle('on',m==='go');markLinks()}
+ if(!pLoading)$('phint').textContent=`Tap links to open pages. Tap ★ Pick this page to download the page you are on first. Yellow = picked, green underline = saved. ${prio.size} picked, ${done} saved.`;updateHere()}
 function closePick(){clearInterval(pTimer);$('pickView').hidden=true;$('pframe')?.remove();if($('viewer').hidden)document.body.style.overflow='';pagesHtml()}
-$('pmPick').onclick=()=>setMode('pick');$('pmGo').onclick=()=>setMode('go');$('pclose').onclick=closePick;
+$('pclose').onclick=closePick;
+$('pHere').onclick=()=>{const u=curPage();if(!u||cs.saved.has(u)||cs.over)return;togglePick(u);toast(prio.has(u)?`★ Picked: ${pagePath(u)}`:`Removed: ${pagePath(u)}`)};
 $('pback').onclick=()=>{if(pPos<1)return;pPos--;openPick(pHist[pPos])};
 $('pfwd').onclick=()=>{if(pPos>=pHist.length-1)return;pPos++;openPick(pHist[pPos])};
 $('pickSite').onclick=()=>{if(pHist.length&&pPos>=0)openPick(pHist[pPos]);else goPick(cs.start)};
@@ -282,13 +295,13 @@ $('persistBtn').onclick=async()=>{const ok=await navigator.storage?.persist?.().
 async function crawl(start,limit){
  for(const k of Object.keys(rules))delete rules[k];
  const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(),seen=new Set([start]),texts=[];
- let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host,challenged=false,textBytes=0,full=false,chk=0;pHist=[];pPos=-1;cs={todo,seen,saved,host,start,pages:new Map(),failed:new Set(),html:new Map(),auto:false};prio.clear();showPicker();cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
+ let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host,challenged=false,textBytes=0,full=false,chk=0;pHist=[];pPos=-1;peek.clear();cs={todo,seen,saved,host,start,pages:new Map(),failed:new Set(),html:new Map(),auto:false};prio.clear();showPicker();cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
  while(todo.length&&!stopped&&total<limit){
   if(inBrowser&&count>=chk+15){chk=count;const e=await navigator.storage?.estimate?.().catch(()=>null);if(e?.quota){if(limit===Infinity)$('bar').value=e.usage/e.quota;if(e.quota-e.usage<30e6+textBytes){full=true;log('This device is almost out of space, so downloading stopped here. The pages saved so far will still work.');break}}}
   todo.sort((a,b)=>pr(b)-pr(a)||a.depth-b.depth||a.isPage-b.isPage);const job=todo.shift(),{url,depth}=job;let name,w;
   try{
    if(!pre.has(url)&&!await allowed(url)){log('Blocked by robots.txt: '+url);continue}
-   let r=fromPre(url),viaArchive=false;if(!r){await new Promise(f=>setTimeout(f,$('strict').checked?300+Math.random()*900:200));r=await get(url)}
+   let r=fromPre(url)||fromPeek(url),viaArchive=false;if(!r){await new Promise(f=>setTimeout(f,$('strict').checked?300+Math.random()*900:200));r=await get(url)}
    if(r.status===429&&++job.tries<5){log('Site asked to slow down, waiting...');await new Promise(f=>setTimeout(f,5000*job.tries));todo.push(job);continue}
    if(!r.ok){let blocked=r.headers.get('cf-mitigated')==='challenge';
     if(!blocked&&[403,429,503].includes(r.status)&&/html/i.test(r.headers.get('content-type')||''))blocked=CHALLENGE.test((await r.text()).slice(0,60000));
