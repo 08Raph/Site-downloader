@@ -16,6 +16,7 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 .rows{max-height:22rem;overflow:auto}.rows li{display:flex;gap:.6rem;align-items:center;padding:.45rem .7rem;margin:.3rem 0;cursor:pointer;border:2px solid transparent}.rows li.pick{border-color:var(--go)}.rows li span{flex:1;word-break:break-all;font-size:14px}.rows li small{white-space:nowrap;opacity:.8}
 #pickView{position:fixed;inset:0;z-index:55;display:flex;flex-direction:column;background:var(--bg)}#pickView[hidden]{display:none}
 #pbar{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:max(.4rem,env(safe-area-inset-top)) .6rem .4rem}#pbar button{margin:0}#ptitle{flex:1;min-width:8rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#pmenu{padding:0 .6rem}#pmenu p{margin:.4rem 0}#pmenu label{margin:.2rem 0}#pload{height:3px;background:linear-gradient(90deg,transparent,var(--go),transparent);background-size:50% 100%;animation:pl 1s linear infinite}#pload[hidden]{display:none}@keyframes pl{from{background-position:-50% 0}to{background-position:150% 0}}
 #phint{margin:0;padding:0 .6rem .4rem;font-size:14px}#pframe{flex:1;border:0;width:100%;background:#fff}
 .inline{display:flex;gap:.5rem}.inline input{flex:1}.inline button{margin:0}
 </style></head><body>
@@ -62,9 +63,13 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <h2>Storage</h2><p id="useText">Checking...</p><progress id="useBar" value="0" max="1"></progress><ul id="useList"></ul>
 <button id="useRefresh" class="ghost">Refresh</button><button id="persistBtn" class="ghost">Protect saved sites from being cleared</button><p id="persistMsg" role="status"></p>
 <h2>Data</h2><button id="erase" class="ghost">Erase app data</button><p id="pwMsg" role="status"></p></section>
-<div id="pickView" hidden><div id="pbar"><button id="pback" class="ghost" aria-label="Back" disabled>&#8592;</button><button id="pfwd" class="ghost" aria-label="Forward" disabled>&#8594;</button><span id="ptitle"></span>
-<button id="pHere">&#9733; Pick this page</button><button id="pclose" aria-label="Close and return to the download">Done</button></div>
-<p id="phint"></p></div>
+<div id="pickView" hidden><div id="pbar"><button id="pback" class="ghost" aria-label="Back" disabled>&#8592;</button><button id="pfwd" class="ghost" aria-label="Forward" disabled>&#8594;</button><button id="phome" class="ghost" aria-label="Home page">&#8962;</button><span id="ptitle"></span>
+<button id="pHere">&#9733; Pick this page</button><button id="pmore" class="ghost" aria-expanded="false">More</button><button id="pclose" aria-label="Close and return to the download">Done</button></div>
+<div id="pmenu" hidden><div class="inline"><input id="pgo" placeholder="Go to a page: /path or full address" autocapitalize="off" autocorrect="off"><button id="pgoBtn">Go</button></div>
+<p><button id="pAll" class="ghost">Pick all links on this page</button><button id="pSec" class="ghost">Pick this whole section</button><button id="pNone" class="ghost">Unpick all</button>
+<button id="pReload" class="ghost">Reload page</button><button id="pSmall" class="ghost" aria-label="Smaller text">A&#8722;</button><button id="pBig" class="ghost" aria-label="Bigger text">A+</button></p>
+<label><input type="checkbox" id="pPre" checked style="display:inline;width:auto"> Preload the links on each page (faster browsing, uses more data)</label></div>
+<div id="pload" hidden></div><p id="phint"></p></div>
 <div id="viewer" hidden><div id="vbar"><button id="vback" aria-label="Back to the previous page" disabled>&#8592;</button><button id="vfwd" aria-label="Forward" disabled>&#8594;</button><span id="vtitle"></span><button id="vclose" aria-label="Close website and return to the app">&#10005;</button></div></div>
 <div id="toast" hidden></div>
 <script>
@@ -184,8 +189,8 @@ const SILENCE=(()=>{const n=8000,b=new Uint8Array(44+n).fill(128),v=new DataView
 async function keepAlive(on){try{if(on){wake=await navigator.wakeLock?.request('screen');if(!aud){aud=new Audio(SILENCE);aud.loop=true;aud.volume=.01}await aud.play()}
  else{await wake?.release();wake=null;aud?.pause()}}catch{}}
 const notify=t=>{try{if(window.Notification&&Notification.permission==='granted')navigator.serviceWorker.ready.then(r=>r.showNotification('Offline Site Saver',{body:t}))}catch{}};
-document.addEventListener('visibilitychange',()=>{if(document.hidden)away=Date.now();else{if(pwData()&&!locked&&away&&Date.now()-away>3e5)lockNow();if(busy&&$('bg').checked)keepAlive(true)}});
-let current;
+document.addEventListener('visibilitychange',()=>{if(document.hidden){away=Date.now();if(busy)cs.saveState?.()}else{if(pwData()&&!locked&&away&&Date.now()-away>3e5)lockNow();if(busy&&$('bg').checked)keepAlive(true)}});
+let current,curMeta=null;
 async function showSaved(){
  const list=$('list');list.textContent='';
  if(!inBrowser){list.textContent='On this computer, downloads are in the folder you chose.';return}
@@ -194,9 +199,12 @@ async function showSaved(){
   const id=key.slice(6),hit=await caches.match(at(id,'meta.json'),{cacheName:key});if(!hit){await caches.delete(key);continue}
   const m=await hit.json(),ready=!!await caches.match(at(id,'START_HERE.html'),{cacheName:key});
   const li=document.createElement('li'),p=document.createElement('p');
-  p.textContent=`${m.url} (${new Date(m.date).toLocaleDateString()}${ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:', not finished'})`;li.append(p);
+  const live=busy&&id===current,left=m.left>0&&!live;
+  p.textContent=`${m.url} (${new Date(m.date).toLocaleDateString()}${live?', downloading now':ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:`, not finished${m.bytes?`, ${(m.bytes/1e6).toFixed(1)} MB so far`:''}`}${left?`, ${m.left} files left`:''})`;li.append(p);
   const button=(text,run)=>{const b=document.createElement('button');b.textContent=text;b.onclick=run;li.append(b)};
   if(ready)button('Open',()=>openSite(id,m.url));
+  if(left)button('Continue',()=>{if(busy){alert('Another download is running. Press Stop first.');return}run(id)});
+  else if(!ready&&!live)li.append(Object.assign(document.createElement('p'),{textContent:'This one stopped before anything could be resumed. Delete it and download again.'}));
   button('Delete',async()=>{if(busy&&id===current){alert('Press Stop first.');return}
    if(!confirm('Delete this saved site? This cannot be undone.\n\n'+m.url))return;
    await caches.delete(key);$('log').textContent='';$('url').value='';if(!busy){$('status').textContent='Deleted.';$('bar').value=0}showSaved()});
@@ -217,24 +225,39 @@ function pagesHtml(){const list=$('pageList'),q=$('pageFind').value.trim().toLow
   sp.textContent=pagePath(u);const pick=prio.has(u);li.classList.toggle('pick',pick);
   st.textContent=cs.saved.has(u)?'✓ Saved':cs.failed.has(u)?'Could not save':pick?(cs.over?'Not saved':'★ First in line'):'Tap to pick';
   li.onclick=()=>{if(cs.over)return;togglePick(u)};li.append(sp,st);list.append(li)}
- const done=[...prio].filter(u=>cs.saved.has(u)).length;$('pickSite').disabled=!(busy&&!cs.over&&cs.html.has(cs.start));
+ const done=[...prio].filter(u=>cs.saved.has(u)).length;$('pickSite').disabled=!(busy&&!cs.over&&cs.saved.has(cs.start));
  $('pickCount').textContent=`${cs.pages.size} pages found. ${prio.size} picked, ${done} of them saved.`+(shown.length>300?` Showing 300 of ${shown.length}, search to find more.`:'')}
 function togglePick(u){if(prio.has(u))prio.delete(u);else{prio.add(u);
   if(!cs.seen.has(u)){cs.seen.add(u);cs.todo.push({url:u,depth:1,isPage:1,tries:0})}}pagesHtml();markLinks()}
 // Pick popup: shows a downloaded page with nothing loaded from the internet.
 // Scripts are off inside it, so each link points at a hidden frame inside the page; the app watches that frame to see which link was tapped.
-let pHist=[],pPos=-1,pTimer,pLoading=false;const peek=new Map();
+let pHist=[],pPos=-1,pTimer,pLoading=0,pZoom=100,pSeq=0;const peek=new Map(),render=new Map(),preloading=new Set();
 const fromPeek=u=>{const v=peek.get(u);if(!v)return null;peek.delete(u);return new Response(v.b,{status:200,headers:{'content-type':v.t,'x-final-url':v.f}})};
-async function loadPage(u){if(cs.html.has(u)){goPick(u);return}if(pLoading)return;if(!busy||cs.over){toast('The download has finished.');return}
- pLoading=true;$('phint').textContent='Opening '+pagePath(u)+' ...';
- try{const r=await get(u);if(!r.ok){await r.body?.cancel().catch(()=>{});throw new Error('the site answered '+r.status)}
-  const t=r.headers.get('content-type')||'',final=(r.headers.get('x-final-url')||r.url||u).split('#')[0];
-  if(!/html/i.test(t)){await r.body?.cancel().catch(()=>{});throw new Error('it is a file, not a page. Tap ★ Pick this page on a page that links to it')}
-  if(!sameHost(final))throw new Error('it moves to a different website');
-  const b=await r.arrayBuffer();let dec;try{dec=new TextDecoder(t.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8')}catch{dec=new TextDecoder()}
-  const text=dec.decode(b);if(SOFT.test(text.slice(0,30000)))throw new Error('the site asked for a human check on this page');
-  cs.html.set(u,{text,final});if(!cs.saved.has(u))peek.set(u,{b,t,f:final});pLoading=false;goPick(u)}
- catch(e){pLoading=false;toast('Could not open that page: '+e.message);markLinks()}}
+const lru=(m,k,v,max)=>{m.delete(k);m.set(k,v);while(m.size>max)m.delete(m.keys().next().value)};
+const htmlSet=(u,v)=>lru(cs.html,u,v,40);
+async function readText(name){const t=cs.info?.get(name);let b;
+ if(inBrowser){const h=await caches.match(at(current,'files/'+name),{cacheName:'saved-'+current});if(!h)return null;b=await h.arrayBuffer()}
+ else b=await(await(await(await dir.getDirectoryHandle('files')).getFileHandle(name)).getFile()).arrayBuffer();
+ let dec;try{dec=new TextDecoder(t?.ch||'utf-8')}catch{dec=new TextDecoder()}return dec.decode(b)}
+async function getHtml(u){let h=cs.html.get(u);if(h)return h;const name=cs.saved.get(u);if(!name||!name.endsWith('.html'))return null;
+ const text=await readText(name).catch(()=>null);if(text==null)return null;h={text,final:cs.info?.get(name)?.final||u};htmlSet(u,h);return h}
+async function fetchPage(u){const r=await get(u);if(!r.ok){await r.body?.cancel().catch(()=>{});throw new Error('the site answered '+r.status)}
+ const t=r.headers.get('content-type')||'',final=(r.headers.get('x-final-url')||r.url||u).split('#')[0];
+ if(!/html/i.test(t)){await r.body?.cancel().catch(()=>{});throw new Error('it is a file, not a page')}
+ if(!sameHost(final))throw new Error('it moves to a different website');
+ const b=await r.arrayBuffer();let dec;try{dec=new TextDecoder(t.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8')}catch{dec=new TextDecoder()}
+ const text=dec.decode(b);if(SOFT.test(text.slice(0,30000)))throw new Error('the site asked for a human check on this page');
+ htmlSet(u,{text,final});if(!cs.saved.has(u))lru(peek,u,{b,t,f:final},60);return true}
+const busyBar=on=>{pLoading=Math.max(0,pLoading+(on?1:-1));$('pload').hidden=!pLoading};
+async function loadPage(u,fresh){if(!fresh&&(cs.html.has(u)||cs.saved.has(u))){goPick(u);return}if(!busy||cs.over){toast('The download has finished.');return}
+ const seq=++pSeq;busyBar(true);$('phint').textContent='Opening '+pagePath(u)+' ...';
+ try{if(fresh){cs.html.delete(u);render.delete(u)}await fetchPage(u);if(seq===pSeq)goPick(u)}
+ catch(e){if(seq===pSeq)toast('Could not open that page: '+e.message)}finally{busyBar(false);markLinks()}}
+async function preload(d){if(!$('pPre').checked||!busy||cs.over)return;const list=[];
+ for(const a of d.querySelectorAll('a[href]')){const r=fromPick(a.href);if(!r)continue;let u;try{u=new URL(r);u.hash='';u=u.href}catch{continue}
+  if(sameHost(u)&&!cs.html.has(u)&&!cs.saved.has(u)&&!preloading.has(u)&&!list.includes(u))list.push(u);if(list.length>=6)break}
+ const one=async()=>{while(list.length&&$('pPre').checked&&!$('pickView').hidden){const u=list.shift();preloading.add(u);try{await fetchPage(u)}catch{}preloading.delete(u)}};
+ await Promise.all([one(),one()])}
 function curPage(){return pHist[pPos]}
 function updateHere(){const u=curPage(),b=$('pHere');if(!u)return;
  if(cs.saved.has(u)){b.textContent='✓ Already saved';b.disabled=true}else{b.disabled=false;b.textContent=prio.has(u)?'★ Picked (tap to undo)':'★ Pick this page'}}
@@ -243,36 +266,58 @@ const pickURL=u=>new URL('oss-pick.html?u='+encodeURIComponent(u),location.href)
 const fromPick=h=>{try{const x=new URL(h);return x.pathname.endsWith('/oss-pick.html')?x.searchParams.get('u'):null}catch{return null}};
 function autoPick(){if(cs.auto||!$('choose').checked||document.hidden||!$('viewer').hidden)return;cs.auto=true;goPick(cs.start)}
 function goPick(u){pHist=pHist.slice(0,pPos+1);if(pHist[pPos]!==u){pHist.push(u);pPos=pHist.length-1}openPick(u)}
-function openPick(u){const h=cs.html.get(u);if(!h){toast('That page is not downloaded yet.');return}
- $('pback').disabled=pPos<1;$('pfwd').disabled=pPos>=pHist.length-1;
- const fn=(x,kind)=>kind==='page'?pickURL(x):(inBrowser&&cs.saved.has(x)?cs.saved.get(x):'data:,');
- let html=page(h.text,h.final,fn);
- const head=`<base href="${new URL(`saved/${current}/files/`,location.href).href}" target="osspick"><meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; style-src 'self' 'unsafe-inline' data:; script-src 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>a.oss-pick{outline:3px solid #0b6e69!important;background:#ffe866!important;color:#000!important}a.oss-saved{text-decoration:underline 3px #27a59d!important}</style>`;
- html=/<head[^>]*>/i.test(html)?html.replace(/<head[^>]*>/i,m=>m+head):head+html;
- html=/<\/body>/i.test(html)?html.replace(/<\/body>/i,'<iframe name="osspick" src="about:blank" style="display:none" aria-hidden="true"></iframe></body>'):html+'<iframe name="osspick" src="about:blank" style="display:none"></iframe>';
+async function openPick(u){const seq=++pSeq;$('pback').disabled=pPos<1;$('pfwd').disabled=pPos>=pHist.length-1;
+ let html=render.get(u);
+ if(!html){busyBar(true);const h=await getHtml(u);busyBar(false);if(seq!==pSeq)return;
+  if(!h){if(busy&&!cs.over){loadPage(u,true)}else toast('That page is not available.');return}
+  const L='https://oss-local.invalid/',fx=cs.info?.get(cs.saved.get(u))?.fx;
+  if(fx&&!cs.byName){cs.byName=new Map();for(const[k,v]of cs.saved)if(!cs.byName.has(v))cs.byName.set(v,k)}
+  const fn=(x,kind)=>{if(x.startsWith(L)){const n=x.slice(L.length);return kind==='page'&&n.endsWith('.html')?pickURL(cs.byName.get(n)||cs.start):n}
+   return kind==='page'?pickURL(x):(inBrowser&&cs.saved.has(x)?cs.saved.get(x):'data:,')};
+  html=page(h.text,fx?L:h.final,fn);
+  const head=`<base href="${new URL(`saved/${current}/files/`,location.href).href}" target="osspick"><meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; style-src 'self' 'unsafe-inline' data:; script-src 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>a.oss-pick{outline:3px solid #0b6e69!important;background:#ffe866!important;color:#000!important}a.oss-saved{text-decoration:underline 3px #27a59d!important}</style><style id="osszoom"></style>`;
+  html=/<head[^>]*>/i.test(html)?html.replace(/<head[^>]*>/i,m=>m+head):head+html;
+  html=/<\/body>/i.test(html)?html.replace(/<\/body>/i,'<iframe name="osspick" src="about:blank" style="display:none" aria-hidden="true"></iframe></body>'):html+'<iframe name="osspick" src="about:blank" style="display:none"></iframe>';
+  lru(render,u,html,15)}
  $('pframe')?.remove();const f=document.createElement('iframe');f.id='pframe';f.title='Pick pages';f.setAttribute('sandbox','allow-same-origin');
  f.onload=()=>{const d=f.contentDocument;if(!d)return;$('ptitle').textContent=d.title||pagePath(u);
-  d.querySelectorAll('a[href]').forEach(a=>{if(fromPick(a.href))a.target='osspick'});markLinks()};
+  d.querySelectorAll('a[href]').forEach(a=>{if(fromPick(a.href))a.target='osspick'});zoom(0);markLinks();preload(d)};
  f.srcdoc=html;$('pickView').append(f);$('pickView').hidden=false;document.body.style.overflow='hidden';markLinks();
- clearInterval(pTimer);let tick=0;pTimer=setInterval(()=>{watchTap();if(++tick%8===0)markLinks()},250)}
+ clearInterval(pTimer);let tick=0;pTimer=setInterval(()=>{watchTap();if(++tick%15===0)markLinks()},100)}
 function watchTap(){let cw;try{cw=$('pframe')?.contentDocument?.querySelector('iframe[name=osspick]')?.contentWindow}catch{return}if(!cw)return;
  let href;try{href=cw.location.href}catch{return}const u0=fromPick(href);if(!u0)return;
  try{cw.location.replace('about:blank')}catch{}tapped(u0)}
 function tapped(raw){let u;try{u=new URL(raw);u.hash='';u=u.href}catch{return}
- if(!sameHost(u)){toast('That link goes to a different website.');return}
- loadPage(u)}
+ if(!sameHost(u)){toast('That link goes to a different website.');return}loadPage(u)}
+function pageLinks(){const d=$('pframe')?.contentDocument,out=new Set();if(!d)return out;
+ for(const a of d.querySelectorAll('a[href]')){const r=fromPick(a.href);if(!r)continue;try{const u=new URL(r);u.hash='';if(sameHost(u.href))out.add(u.href)}catch{}}return out}
 function markLinks(){const d=$('pframe')?.contentDocument;if(!d||$('pickView').hidden)return;
  for(const a of d.querySelectorAll('a[href]')){const r=fromPick(a.href);if(!r)continue;let u;try{u=new URL(r);u.hash='';u=u.href}catch{continue}
   a.classList.toggle('oss-pick',prio.has(u));a.classList.toggle('oss-saved',cs.saved.has(u))}
- const done=[...prio].filter(u=>cs.saved.has(u)).length;
- if(!pLoading)$('phint').textContent=`Tap links to open pages. Tap ★ Pick this page to download the page you are on first. Yellow = picked, green underline = saved. ${prio.size} picked, ${done} saved.`;updateHere()}
-function closePick(){clearInterval(pTimer);$('pickView').hidden=true;$('pframe')?.remove();if($('viewer').hidden)document.body.style.overflow='';pagesHtml()}
+ const done=[...prio].filter(u=>cs.saved.has(u)).length,u=curPage();
+ const st=!u?'':cs.saved.has(u)?'This page is saved.':prio.has(u)?'This page is picked.':'This page is not saved yet.';
+ if(!pLoading)$('phint').textContent=`${st} Tap links to open pages. Yellow = picked, green underline = saved. ${prio.size} picked, ${done} saved.`;updateHere()}
+function zoom(step){pZoom=Math.min(200,Math.max(60,pZoom+step));const z=$('pframe')?.contentDocument?.getElementById('osszoom');if(z)z.textContent=pZoom===100?'':`html{-webkit-text-size-adjust:${pZoom}%;text-size-adjust:${pZoom}%}body{zoom:${pZoom}%}`}
+function pickMany(list){let n=0;for(const u of list)if(!cs.saved.has(u)&&!prio.has(u)){prio.add(u);if(!cs.seen.has(u)){cs.seen.add(u);cs.todo.push({url:u,depth:1,isPage:1,tries:0})}n++}pagesHtml();markLinks();return n}
+function closePick(){clearInterval(pTimer);pSeq++;$('pickView').hidden=true;$('pframe')?.remove();if($('viewer').hidden)document.body.style.overflow='';pagesHtml()}
 $('pclose').onclick=closePick;
 $('pHere').onclick=()=>{const u=curPage();if(!u||cs.saved.has(u)||cs.over)return;togglePick(u);toast(prio.has(u)?`★ Picked: ${pagePath(u)}`:`Removed: ${pagePath(u)}`)};
 $('pback').onclick=()=>{if(pPos<1)return;pPos--;openPick(pHist[pPos])};
 $('pfwd').onclick=()=>{if(pPos>=pHist.length-1)return;pPos++;openPick(pHist[pPos])};
+$('phome').onclick=()=>goPick(cs.start);
+$('pmore').onclick=()=>{const m=$('pmenu');m.hidden=!m.hidden;$('pmore').setAttribute('aria-expanded',String(!m.hidden))};
+$('pgoBtn').onclick=()=>{const v=$('pgo').value.trim();if(!v)return;let u;try{u=new URL(v,curPage()||cs.start);u.hash='';u=u.href}catch{toast('That is not a valid address.');return}
+ if(!sameHost(u)){toast('Only pages from '+cs.host+' can be opened.');return}$('pgo').value='';loadPage(u)};
+$('pgo').onkeydown=e=>{if(e.key==='Enter')$('pgoBtn').onclick()};
+$('pAll').onclick=()=>{if(cs.over)return;toast(`Picked ${pickMany(pageLinks())} pages from this page.`)};
+$('pSec').onclick=()=>{const u=curPage();if(!u||cs.over)return;const x=new URL(u),dirp=x.pathname.endsWith('/')?x.pathname:x.pathname.replace(/[^/]*$/,'');
+ const list=[...cs.pages.keys(),...pageLinks()].filter(p=>{try{const y=new URL(p);return y.host===x.host&&y.pathname.startsWith(dirp)}catch{return false}});
+ toast(`Picked ${pickMany(list)} pages in ${dirp}`)};
+$('pNone').onclick=()=>{if(!prio.size)return;if(!confirm(`Unpick all ${prio.size} pages?`))return;prio.clear();pagesHtml();markLinks()};
+$('pReload').onclick=()=>{const u=curPage();if(u)loadPage(u,true)};
+$('pSmall').onclick=()=>zoom(-10);$('pBig').onclick=()=>zoom(10);
 $('pickSite').onclick=()=>{if(pHist.length&&pPos>=0)openPick(pHist[pPos]);else goPick(cs.start)};
-function showPicker(){const on=$('choose').checked&&busy;$('pickSite').disabled=!(on&&!cs.over&&cs.html.has(cs.start));if(cs.over)closePick();$('pickPanel').hidden=!(on||(cs.over&&prio.size));clearInterval(pickTimer);
+function showPicker(){const on=$('choose').checked&&busy;$('pickSite').disabled=!(on&&!cs.over&&cs.saved.has(cs.start));if(cs.over)closePick();$('pickPanel').hidden=!(on||(cs.over&&prio.size));clearInterval(pickTimer);
  if(on&&!cs.over)pickTimer=setInterval(()=>{if(!$('pickPanel').hidden&&$('pickPanel').open&&!document.hidden)pagesHtml()},1500);pagesHtml()}
 $('pageFind').oninput=pagesHtml;$('choose').addEventListener('change',showPicker);
 $('addBtn').onclick=()=>{let v=$('addUrl').value.trim();if(!v||!busy||cs.over)return;
@@ -292,10 +337,14 @@ async function showUsage(){const t=$('useText'),list=$('useList');list.textConte
  $('persistBtn').hidden=ps!==false}
 $('useRefresh').onclick=showUsage;
 $('persistBtn').onclick=async()=>{const ok=await navigator.storage?.persist?.().catch(()=>false);toast(ok?'Protected.':'The browser said no. On iPad, open the app from the Home Screen and try again.');showUsage()};
-async function crawl(start,limit){
+async function crawl(start,limit,st){
  for(const k of Object.keys(rules))delete rules[k];
- const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(),seen=new Set([start]),texts=[];
- let todo=[{url:start,depth:0,isPage:0,tries:0}],total=0,count=0,host=new URL(start).host,challenged=false,textBytes=0,full=false,chk=0;pHist=[];pPos=-1;peek.clear();cs={todo,seen,saved,host,start,pages:new Map(),failed:new Set(),html:new Map(),auto:false};prio.clear();showPicker();cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
+ const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(st?.saved||[]),seen=new Set(st?.seen||[start]),texts=st?.texts||[];
+ let todo=st?.todo||[{url:start,depth:0,isPage:0,tries:0}],total=st?.total||0,count=st?.count||0,host=st?.host||new URL(start).host,lastState=Date.now(),challenged=false,textBytes=0,full=false,chk=0;pHist=[];pPos=-1;peek.clear();render.clear();cs={todo,seen,saved,host,start,pages:new Map(),failed:new Set(),html:new Map(),auto:false,info:new Map(texts.map(t=>[t.name,t]))};prio.clear();for(const u of st?.prio||[])prio.add(u);
+ for(const j of todo)if(j.isPage)cs.pages.set(j.url,1);for(const u of saved.keys())if(saved.get(u).endsWith('.html'))cs.pages.set(u,1);
+ const saveState=async()=>{lastState=Date.now();try{await write(dir,'state.json',JSON.stringify({v:1,start,host,total,count,saved:[...saved],seen:[...seen],todo,texts,prio:[...prio]}));
+  if(inBrowser&&curMeta){curMeta.bytes=total;curMeta.left=todo.length;curMeta.files=count;await setMeta(current,curMeta)}}catch{}};cs.saveState=saveState;
+ if(st){log(`Continuing: ${count} files already saved, ${todo.length} left in line.`);if(saved.has(start))setTimeout(autoPick,0)}showPicker();cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
  while(todo.length&&!stopped&&total<limit){
   if(inBrowser&&count>=chk+15){chk=count;const e=await navigator.storage?.estimate?.().catch(()=>null);if(e?.quota){if(limit===Infinity)$('bar').value=e.usage/e.quota;if(e.quota-e.usage<30e6+textBytes){full=true;log('This device is almost out of space, so downloading stopped here. The pages saved so far will still work.');break}}}
   todo.sort((a,b)=>pr(b)-pr(a)||a.depth-b.depth||a.isPage-b.isPage);const job=todo.shift(),{url,depth}=job;let name,w;
@@ -317,10 +366,10 @@ async function crawl(start,limit){
    for(;;){const{done,value}=await reader.read();if(done)break;got+=value.length;
     if(total+got>limit){await reader.cancel();throw new Error('over limit')}
     await w.write(value);if(isText)chunks.push(value);$('status').textContent=`${((total+got)/1e9).toFixed(3)} GB, ${count} files saved`;if(limit!==Infinity)$('bar').value=(total+got)/limit}
-   await w.close();w=null;total+=got;count++;saved.set(url,name);saved.set(final,name);log(`Saved (${depth} clicks away)${pr(job)?' [your pick]':''}: ${url}`);if(job.isPage||url===start)cs.done=(cs.done||0)+1;
-   if(isText){let dec;try{dec=new TextDecoder(header.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8')}catch{dec=new TextDecoder()}
+   await w.close();w=null;total+=got;count++;saved.set(url,name);saved.set(final,name);log(`Saved (${depth} clicks away)${pr(job)?' [your pick]':''}: ${url}`);if(Date.now()-lastState>8000)await saveState();if(job.isPage||url===start)cs.done=(cs.done||0)+1;
+   if(isText){const ch=header.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8';let dec;try{dec=new TextDecoder(ch)}catch{dec=new TextDecoder()}
     const text=dec.decode(await new Blob(chunks).arrayBuffer());if(type==='text/html'&&text.length<30000&&SOFT.test(text)){await files.removeEntry(name).catch(()=>{});saved.delete(url);saved.delete(final);total-=got;count--;challenged=true;log('Human verification page skipped: '+url);if(url===start)todo.length=0;continue}
-    texts.push({name,final,type,text});textBytes+=text.length*2;if(type==='text/html'){cs.html.set(url,{text,final});cs.html.set(final,{text,final});if(url===start)autoPick()}
+    {const t={name,final,type,ch};if(!cs.info.has(name)){texts.push(t);cs.info.set(name,t)}}textBytes+=text.length*2;if(type==='text/html'){htmlSet(url,{text,final});if(url===start)autoPick()}
     const found=(u,kind)=>{if(isAd(u))return;const isPage=kind==='page'?1:0;if(pre.size&&new URL(u).origin===preOrigin&&!pre.has(u))return;if(isPage&&new URL(u).host===host&&!cs.pages.has(u))cs.pages.set(u,1);if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0,fromPrio:!isPage&&pr(job)>0})}};
     type==='text/css'?css(text,final,found):page(text,final,found)}
   }catch(e){
@@ -332,7 +381,11 @@ async function crawl(start,limit){
    else{cs.failed.add(url);log(`Failed: ${url} (${e.name==='TypeError'?'the site blocked browser access, or the connection failed':e.message})`)}}
  }
  $('status').textContent='Fixing links...';
- for(const t of texts){const fn=u=>saved.get(u);try{await write(files,t.name,t.type==='text/css'?css(t.text,t.final,fn):page(t.text,t.final,fn))}catch(e){if(e.name!=='QuotaExceededError')throw e;log('Out of space while fixing links: '+t.final)}}
+ await saveState();const LOCAL='https://oss-local.invalid/';
+ for(const t of texts){const base=t.fx?LOCAL:t.final,fn=u=>u.startsWith(LOCAL)?u.slice(LOCAL.length):saved.get(u);
+  try{const text=await readText(t.name);if(text==null)continue;await write(files,t.name,t.type==='text/css'?css(text,base,fn):page(text,base,fn));t.fx=1}
+  catch(e){if(e.name!=='QuotaExceededError')throw e;log('Out of space while fixing links: '+t.final)}}
+ await saveState();
  if(saved.has(start))await write(dir,'START_HERE.html',`<meta http-equiv="refresh" content="0;url=files/${saved.get(start)}">`);
  cs.over=true;showPicker();$('status').textContent=saved.has(start)?`${full?'Stopped (device full)':'Done'}: ${count} files, ${(total/1e9).toFixed(3)} GB. ${inBrowser?'':'Open START_HERE.html in your folder.'}`:challenged?'Blocked: this site asks visitors to prove they are human. See the note below.':'Nothing saved. See the messages below.';
 if(challenged)log('Note: this tool cannot pass a human check by itself. On iPad, open the "Site says verify you are human" box above: you pass the check in Safari and a bookmark saves from that tab. (Copying a cf_clearance cookie into the fields above rarely works: it is hidden from scripts and tied to your IP address, which the relay does not share.)')}
@@ -350,17 +403,19 @@ $('erase').onclick=async()=>{if(busy){$('pwMsg').textContent='Press Stop first.'
  if(!confirm('Delete ALL saved sites and app settings?'))return;
  forget();try{localStorage.removeItem('private');localStorage.removeItem(PW)}catch{}locked=false;setState('open');for(const id of['url','relay','cookie','ua'])$(id).value='';$('log').textContent='';$('bar').value=0;dir=undefined;
  try{for(const k of await sites())await caches.delete(k);showSaved();$('status').textContent='Erased. Files saved to a computer folder are still there.';$('pwMsg').textContent='Erased.';refreshSet()}catch{$('status').textContent='Could not erase the saved site.'}};
-$('go').onclick=async()=>{if(busy)return;if($('private').checked)forget();else save();let url=$('url').value.trim();const limit=$('nolimit').checked?Infinity:Number($('gb').value)*1e9;
+$('go').onclick=()=>run();
+async function run(resumeId){if(busy)return;if($('private').checked)forget();else save();let url=$('url').value.trim();const limit=$('nolimit').checked?Infinity:Number($('gb').value)*1e9;
+ let oldMeta=null,st=null;if(resumeId){try{oldMeta=await(await caches.match(at(resumeId,'meta.json'),{cacheName:'saved-'+resumeId})).json();st=await(await caches.match(at(resumeId,'state.json'),{cacheName:'saved-'+resumeId})).json();url=oldMeta.url}catch{$('status').textContent='This download cannot be continued.';return}tab('get')}
  if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
  try{url=new URL(url).href.split('#')[0];if((!dir&&!inBrowser)||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number (or tick No size limit), and choose a folder.';return}
  if($('strict').checked&&!$('relay').value.trim()){$('status').textContent='Maximum privacy is on: add your relay address (Advanced) so websites never see your IP address, or untick Maximum privacy.';return}
  if(!$('strict').checked&&($('cookie').value.trim()||$('ua').value.trim())&&!$('relay').value.trim()){$('status').textContent='The verification cookie and user agent only work with a relay address.';return}
  busy=true;stopped=false;ctl=new AbortController();if($('bg').checked){keepAlive(true);try{if(window.Notification&&Notification.permission==='default')Notification.requestPermission()}catch{}}$('log').textContent='';$('bar').value=0;$('go').disabled=$('pick').disabled=true;$('stop').disabled=false;
- try{let meta;if(inBrowser){await navigator.storage?.persist?.();current=Date.now().toString(36);meta={url,date:Date.now(),bytes:0};dir=await browserFolder(current);await setMeta(current,meta)}
-  await crawl(url,limit);pre.clear();
-  if(inBrowser){for(const r of await(await caches.open('saved-'+current)).keys())meta.bytes+=(await(await caches.match(r,{cacheName:'saved-'+current})).blob()).size;
-   if(await caches.match(at(current,'START_HERE.html'))){await setMeta(current,meta);$('status').textContent+=' It is in the Saved tab.'}else await caches.delete('saved-'+current)}}catch(e){$('status').textContent='Could not save: '+e.message}
- busy=false;showPicker();keepAlive(false);if(document.hidden)notify($('status').textContent);$('go').disabled=$('pick').disabled=false;$('stop').disabled=true};
+ try{let meta;if(inBrowser){await navigator.storage?.persist?.();current=resumeId||Date.now().toString(36);meta=oldMeta||{url,date:Date.now(),bytes:0};curMeta=meta;dir=await browserFolder(current);await setMeta(current,meta)}
+  await crawl(url,limit,st);pre.clear();
+  if(inBrowser){meta.bytes=0;for(const r of await(await caches.open('saved-'+current)).keys())meta.bytes+=(await(await caches.match(r,{cacheName:'saved-'+current})).blob()).size;
+   if(await caches.match(at(current,'START_HERE.html'))){await setMeta(current,meta);$('status').textContent+=' It is in the Saved tab.'}else if(!resumeId)await caches.delete('saved-'+current)}}catch(e){$('status').textContent='Could not save: '+e.message}
+ curMeta=null;busy=false;showPicker();keepAlive(false);if(document.hidden)notify($('status').textContent);$('go').disabled=$('pick').disabled=false;$('stop').disabled=true}
 $('testRelay').onclick=async()=>{if(!$('relay').value.trim()){$('status').textContent='Type your relay address first.';return}
  ctl=new AbortController();$('status').textContent='Testing the relay...';
  try{const r=await get('https://example.com/'),t=await r.text();$('status').textContent=r.ok&&/Example Domain/i.test(t)?'The relay works.':`The relay answered, but with status ${r.status}. Open the relay address with &url=https://example.com in Safari to see what it says.`}
