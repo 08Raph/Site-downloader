@@ -1,10 +1,8 @@
-# Website Downloader
+# Offline Site Saver
 
 One repo, three ways to use it.
 
 ## What's new
-- **New name and logo:** Website Downloader. The logo is the app icon (browser tab, Home Screen, window and .exe), and the web app is installable (manifest included).
-- Paste-address button, search in the Saved list, storage-used readout (web app); double-click to open a saved site (desktop).
 - **Password lock.** Settings > set a local password. The Saved tab and the viewer stay locked until you enter it (web app also relocks after 5 minutes away). On the lock screen, **Forgot password** deletes every saved website and removes the password. It is a lock, not encryption.
 - **Viewer with a back arrow and an X.** Open a saved site and use the arrow to go to the previous page and the X to close it and return to the app. (Links to pages that were not saved tell you so instead of leaving the app.)
 - **Only what the page needs.** Ads, trackers, analytics, cookie-banner scripts, tracking pixels and all scripts are skipped, so saves are smaller and faster. Untick "Save only what the page needs" to save everything.

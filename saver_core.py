@@ -1,4 +1,4 @@
-"""Website Downloader core (used by the desktop app and the GitHub Action)
+"""Offline Site Saver core (used by the desktop app and the GitHub Action)
 
 Saves a website to a folder using a REAL Chrome/Chromium window.
 - JavaScript pages are saved as they look after they finish loading.
