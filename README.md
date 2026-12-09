@@ -14,7 +14,7 @@ One repo, three ways to use it.
 - **Desktop hidden-browser mode** cannot pass "verify you are human" checks. Do the first save of a protected site with the window visible.
 
 
-## 1. Run it from GitHub (works from iPad)
+## 1. Run it from GitHub (works from iPad/iPhone)
 1. Repo > Actions > "Save a website" > Run workflow.
 2. Enter the site's real address (not a proxy), a size and a page limit.
 3. When it finishes, open the run and download the "saved-site" file. It is kept for 7 days. Unzip it and open site/START_HERE.html.
@@ -27,7 +27,7 @@ It remembers your website, folder and limits (settings.json). A Chrome window op
 ## 3. Web app on GitHub Pages
 Settings > Pages > deploy from the main branch root. Open the page on your iPad or computer. It remembers your relay address, website, size, verification cookie and user agent on that device (tick Private mode to remember nothing), so after the first time you just open it. On iPad, add the page to your Home Screen so Safari does not clear remembered data after a week unused. Needs your own Cloudflare Worker relay (worker.js) for most sites. Change KEY in worker.js, and do not publish your real key in a public repo.
 
-### Sites that say "verify you are human" (iPad)
+### Sites that say "verify you are human" (iPad/iPhone)
 The app cannot pass the check for you, and a copied cookie rarely works (it is hidden from scripts and tied to your IP). Instead you pass the check yourself, and the app saves from that verified tab:
 1. Open the app, expand "Site says verify you are human", tap Copy bookmark code.
 2. Bookmark the app page in Safari, edit the bookmark and paste the code as its address.
