@@ -1,4 +1,4 @@
-"""Offline Site Saver (Desktop): saves websites with a real Chrome window (you pass "verify you are human"
+"""Website Downloader (Desktop): saves websites with a real Chrome window (you pass "verify you are human"
 checks yourself), keeps a library of what you saved, locks it with a local password, and can keep
 downloading in the background. See README.md."""
 import hashlib, hmac, json, os, queue, re, secrets, shutil, sys, threading, time, webbrowser
@@ -9,6 +9,7 @@ from saver_core import Saver, site_of
 from viewer import Viewer
 
 APP = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.abspath(__file__))
+RES = getattr(sys, '_MEIPASS', APP)  # bundled files (logo, icon) when running as an exe
 SETTINGS, LIBRARY, MARK = os.path.join(APP, 'settings.json'), os.path.join(APP, 'library.json'), '.oss-site'
 
 
@@ -41,9 +42,16 @@ def safe_delete(folder):
 class App:
     def __init__(self):
         self.root = r = tk.Tk()
-        r.title('Offline Site Saver')
+        r.title('Website Downloader')
         r.geometry('780x700')
         r.minsize(660, 580)
+        try:
+            self.icon = tk.PhotoImage(file=os.path.join(RES, 'icons', 'icon-256.png'))
+            r.iconphoto(True, self.icon)
+            if os.name == 'nt':
+                r.iconbitmap(os.path.join(RES, 'icons', 'app.ico'))
+        except Exception:
+            pass
         self.q, self.stop, self.busy, self.quit_after, self.tray = queue.Queue(), False, False, False, None
         self.cfg, self.lib = read_json(SETTINGS, {}), read_json(LIBRARY, [])
         self.locked = bool(self.cfg.get('pw'))
@@ -67,9 +75,16 @@ class App:
     # ---------- tabs ----------
     def build_download(self):
         f = self.t_dl
+        try:
+            self.logo = tk.PhotoImage(file=os.path.join(RES, 'icons', 'logo-header.png')).subsample(2)
+            tk.Label(f, image=self.logo, bg='white').pack(pady=(0, 4))
+        except Exception:
+            pass
         for text, var in (('Website (the real address, not a proxy)', self.url), ('Max GB', self.gb), ('Max pages', self.pages)):
             ttk.Label(f, text=text).pack(anchor='w', pady=(8, 0))
             ttk.Entry(f, textvariable=var).pack(fill='x')
+            if var is self.url:
+                ttk.Button(f, text='Paste address', command=self.paste).pack(anchor='w', pady=(4, 0))
         ttk.Label(f, text='Save inside this folder (each website gets its own new subfolder)').pack(anchor='w', pady=(8, 0))
         row = ttk.Frame(f)
         row.pack(fill='x')
@@ -135,6 +150,7 @@ class App:
             return
         self.lb = tk.Listbox(f, activestyle='dotbox')
         self.lb.pack(fill='both', expand=True)
+        self.lb.bind('<Double-1>', lambda e: self.open_site())
         for rec in self.lib:
             self.lb.insert('end', f"{rec['url']}   ({rec['date']}, {rec['mb']} MB)")
         if not self.lib:
@@ -244,6 +260,12 @@ class App:
             self.render_saved()
 
     # ---------- downloading ----------
+    def paste(self):
+        try:
+            self.url.set(self.root.clipboard_get().strip())
+        except tk.TclError:
+            pass
+
     def pick(self):
         d = filedialog.askdirectory()
         if d:
@@ -300,11 +322,11 @@ class App:
                              'date': time.strftime('%Y-%m-%d'), 'mb': round(size / 1e6, 1)})
             write_json(LIBRARY, self.lib)
             if self.tray:
-                self.tray.notify('Finished: ' + url, 'Offline Site Saver')
+                self.tray.notify('Finished: ' + url, 'Website Downloader')
         else:
             safe_delete(folder)
             if self.tray:
-                self.tray.notify('Nothing could be saved from ' + url, 'Offline Site Saver')
+                self.tray.notify('Nothing could be saved from ' + url, 'Website Downloader')
         if self.quit_after:
             self.hide_tray()
             self.root.destroy()
@@ -334,7 +356,7 @@ class App:
         ImageDraw.Draw(img).rectangle((20, 14, 44, 50), fill='white')
         menu = pystray.Menu(pystray.MenuItem('Open', lambda *a: self.q.put(('front', '')), default=True),
                             pystray.MenuItem('Stop and quit', lambda *a: self.q.put(('quit', ''))))
-        self.tray = pystray.Icon('OfflineSiteSaver', img, 'Offline Site Saver (downloading)', menu)
+        self.tray = pystray.Icon('OfflineSiteSaver', img, 'Website Downloader (downloading)', menu)
         self.root.withdraw()
         self.tray.run_detached()
 

@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="referrer" content="no-referrer"><title>Offline Site Saver</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Downloader"><meta name="theme-color" content="#0b6e69"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" type="image/png" href="icons/favicon-32.png"><link rel="apple-touch-icon" href="icons/icon-180.png"><meta name="referrer" content="no-referrer"><title>Website Downloader</title>
 <style>
 :root{--bg:#e8eef2;--ink:#132a3a;--box:#fff;--go:#0b6e69;color-scheme:light}
 @media(prefers-color-scheme:dark){:root{--bg:#10202b;--ink:#e3eef4;--box:#182e3d;--go:#27a59d;color-scheme:dark}}
@@ -6,6 +6,7 @@ body{margin:auto;max-width:46rem;padding:1.5rem;background:var(--bg);color:var(-
 label{display:block;margin:.8rem 0}input{display:block;width:100%;box-sizing:border-box;padding:.6rem;font:inherit;background:var(--box);color:var(--ink);border:1px solid var(--ink)}
 button{min-height:44px;font:inherit;padding:.5rem 1rem;margin:0 .5rem .5rem 0;border:2px solid var(--go);background:var(--go);color:#fff;cursor:pointer}button:disabled{opacity:.4}
 progress{width:100%;height:1.5rem;accent-color:var(--go)}pre{height:18rem;overflow:auto;background:var(--box);padding:.8rem;white-space:pre-wrap;word-break:break-all;font-size:13px}
+.brand{margin:0 0 .8rem;background:#fff;border-radius:16px;padding:.5rem;text-align:center}.brand img{max-width:70%;height:auto}
 button.tab{background:transparent;color:var(--ink);border-color:var(--ink)}button.tab.on{background:var(--go);color:#fff;border-color:var(--go)}
 button.ghost{background:transparent;color:var(--ink);border-color:var(--ink)}
 button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:var(--box);border-radius:10px;padding:.7rem .9rem;margin:.6rem 0}li p{margin:.1rem 0 .5rem;word-break:break-all}details{margin:.8rem 0}
@@ -14,12 +15,12 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 #vframe{flex:1;border:0;width:100%;background:#fff}
 #toast{position:fixed;left:50%;bottom:1.5rem;transform:translateX(-50%);background:#132a3a;color:#fff;padding:.6rem 1rem;border-radius:10px;z-index:60}#toast[hidden]{display:none}
 </style></head><body>
-<h1>Offline Site Saver</h1>
+<h1 class="brand"><img src="icons/logo.png" alt="Website Downloader" width="260"></h1>
 <p><button id="tabGet" class="tab on">Download</button><button id="tabSaved" class="tab">Saved</button><button id="tabSet" class="tab">Settings</button></p>
-<section id="savedView" hidden><h2>Saved sites</h2><button id="lockNow" class="ghost" hidden>Lock now</button><ul id="list"></ul></section>
+<section id="savedView" hidden><h2>Saved sites</h2><button id="lockNow" class="ghost" hidden>Lock now</button><input id="q" type="search" placeholder="Search saved websites"><ul id="list"></ul></section>
 <section id="getView">
 <p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser, up to 1 GB, with its scripts turned off. Without a relay, many sites block the download.</p>
-<label>Website<input id="url" placeholder="example.com"></label>
+<label>Website<input id="url" placeholder="example.com" autocapitalize="off" autocorrect="off"></label><button id="paste" class="ghost">Paste address</button>
 <details><summary><b>Advanced: relay and verification</b></summary><label>Relay address (needed for most websites)<input id="relay" placeholder="https://name.workers.dev/?key=your-password" autocapitalize="off" autocorrect="off"></label>
 <label>Verification cookie (optional, relay only, remembered on this device)<input id="cookie" type="password" placeholder="cf_clearance=..." autocapitalize="off" autocorrect="off" autocomplete="off"></label>
 <label>Browser user agent (optional, must match the browser that passed the check, remembered)<input id="ua" placeholder="Mozilla/5.0 ..." autocapitalize="off" autocorrect="off" autocomplete="off"></label></details>
@@ -44,7 +45,7 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <label>New password (at least 4 characters)<input id="pw1" type="password" autocomplete="new-password"></label>
 <label>Repeat new password<input id="pw2" type="password" autocomplete="new-password"></label>
 <button id="pwSave">Save password</button><button id="pwRemove" class="ghost">Remove password</button>
-<h2>Data</h2><button id="erase" class="ghost">Erase app data</button><p id="pwMsg" role="status"></p></section>
+<h2>Data</h2><p id="usage"></p><button id="erase" class="ghost">Erase app data</button><p id="pwMsg" role="status"></p></section>
 <div id="viewer" hidden><div id="vbar"><button id="vback" aria-label="Back to the previous page" disabled>&#8592;</button><span id="vtitle"></span><button id="vclose" aria-label="Close website and return to the app">&#10005;</button></div></div>
 <div id="toast" hidden></div>
 <script>
@@ -132,7 +133,10 @@ function lockForm(list){
   if(!confirm('Forgot your password?\n\nThis permanently deletes ALL saved websites on this device and removes the password.'))return;
   for(const k of await sites())await caches.delete(k);try{localStorage.removeItem(PW)}catch{}locked=false;await setState('open');$('log').textContent='';showSaved()};
  list.append(p,i,u,f,m)}
-const refreshSet=()=>{$('oldRow').hidden=$('pwRemove').hidden=!pwData()};
+const refreshSet=()=>{$('oldRow').hidden=$('pwRemove').hidden=!pwData();
+ try{navigator.storage?.estimate?.().then(e=>$('usage').textContent='Saved websites and app data use '+(e.usage/1e6).toFixed(0)+' MB'+(e.quota?' of about '+(e.quota/1e9).toFixed(1)+' GB available on this device.':'.'))}catch{}};
+$('q').oninput=()=>showSaved();
+$('paste').onclick=async()=>{try{$('url').value=(await navigator.clipboard.readText()).trim();$('url').dispatchEvent(new Event('input'))}catch{$('status').textContent='Could not paste by itself. Touch and hold the Website box and choose Paste.'}};
 $('pwSave').onclick=async()=>{const a=$('pw1').value,m=$('pwMsg');
  if(!window.crypto?.subtle){m.textContent='Passwords need a secure (https) page.';return}
  if(pwData()&&!await check($('pwOld').value)){m.textContent='The current password is wrong.';return}
@@ -162,7 +166,7 @@ const SILENCE=(()=>{const n=8000,b=new Uint8Array(44+n).fill(128),v=new DataView
  return URL.createObjectURL(new Blob([b],{type:'audio/wav'}))})();
 async function keepAlive(on){try{if(on){wake=await navigator.wakeLock?.request('screen');if(!aud){aud=new Audio(SILENCE);aud.loop=true;aud.volume=.01}await aud.play()}
  else{await wake?.release();wake=null;aud?.pause()}}catch{}}
-const notify=t=>{try{if(window.Notification&&Notification.permission==='granted')navigator.serviceWorker.ready.then(r=>r.showNotification('Offline Site Saver',{body:t}))}catch{}};
+const notify=t=>{try{if(window.Notification&&Notification.permission==='granted')navigator.serviceWorker.ready.then(r=>r.showNotification('Website Downloader',{body:t}))}catch{}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)away=Date.now();else{if(pwData()&&!locked&&away&&Date.now()-away>3e5)lockNow();if(busy&&$('bg').checked)keepAlive(true)}});
 let current;
 async function showSaved(){
@@ -172,6 +176,7 @@ async function showSaved(){
  for(const key of (await sites()).reverse()){
   const id=key.slice(6),hit=await caches.match(at(id,'meta.json'),{cacheName:key});if(!hit){await caches.delete(key);continue}
   const m=await hit.json(),ready=!!await caches.match(at(id,'START_HERE.html'),{cacheName:key});
+  if($('q').value&&!m.url.toLowerCase().includes($('q').value.trim().toLowerCase()))continue;
   const li=document.createElement('li'),p=document.createElement('p');
   p.textContent=`${m.url} (${new Date(m.date).toLocaleDateString()}${ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:', not finished'})`;li.append(p);
   const button=(text,run)=>{const b=document.createElement('button');b.textContent=text;b.onclick=run;li.append(b)};
@@ -180,7 +185,7 @@ async function showSaved(){
    if(!confirm('Delete this saved site? This cannot be undone.\n\n'+m.url))return;
    await caches.delete(key);$('log').textContent='';$('url').value='';if(!busy){$('status').textContent='Deleted.';$('bar').value=0}showSaved()});
   list.append(li)}
- if(!list.children.length)list.textContent='Nothing saved yet.'}
+ if(!list.children.length)list.textContent=$('q').value?'No saved website matches.':'Nothing saved yet.'}
 const tab=v=>{for(const[k,id]of[['get','getView'],['saved','savedView'],['set','setView']])$(id).hidden=k!==v;
  for(const[k,id]of[['get','tabGet'],['saved','tabSaved'],['set','tabSet']])$(id).classList.toggle('on',k===v);
  if(v==='saved'){$('lockNow').hidden=!(!locked&&pwData());showSaved()}if(v==='set')refreshSet()};
@@ -309,19 +314,19 @@ const bm=async(APP,MAXB,MAXP)=>{
   }catch(e){}}
  await drain();
  msg.textContent='Ready: '+pages+' pages, '+files.size+' files, '+(bytes/1e6).toFixed(1)+' MB.';
- stopb.hidden=true;btn.hidden=fileb.hidden=false;btn.textContent='Send to Offline Site Saver';fileb.textContent='Save as file (works every time)';
+ stopb.hidden=true;btn.hidden=fileb.hidden=false;btn.textContent='Send to Website Downloader';fileb.textContent='Save as file (works every time)';
  fileb.onclick=async()=>{const list=[...files],head=enc.encode(JSON.stringify({oss:2,start:start,files:list.map(x=>[x[0],x[1].t,x[1].f,x[1].b.byteLength])})),len=new Uint8Array(4);
   new DataView(len.buffer).setUint32(0,head.length);
   const blob=new Blob([len,head,...list.map(x=>x[1].b)],{type:'application/octet-stream'}),name='site-'+location.hostname+'.osspkg',file=new File([blob],name,{type:'application/octet-stream'});
-  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Offline Site Saver package'});msg.textContent='Saved. Open Offline Site Saver and tap Import package file.';return}}catch(e){if(e&&e.name==='AbortError')return}
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();msg.textContent='Downloaded. Open Offline Site Saver and tap Import package file.'};
+  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Website Downloader package'});msg.textContent='Saved. Open Website Downloader and tap Import package file.';return}}catch(e){if(e&&e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();msg.textContent='Downloaded. Open Website Downloader and tap Import package file.'};
  btn.onclick=()=>{const T=new URL(APP).origin,w=window.open(APP+'#receive','_blank');
   if(!w){msg.textContent='Pop-up blocked. Allow pop-ups for this site, or tap Save as file.';return}
   msg.textContent='Sending...';
   const go=e=>{if(e.source!==w||e.origin!==T||e.data!=='oss-ready')return;removeEventListener('message',go);
    const list=[...files],bufs=list.map(x=>x[1].b);
    w.postMessage({oss:1,start:start,files:list.map(x=>[x[0],x[1].t,x[1].f,x[1].b])},T,bufs);
-   msg.textContent='Sent. Switch to the Offline Site Saver tab to finish.';btn.hidden=true};
+   msg.textContent='Sent. Switch to the Website Downloader tab to finish.';btn.hidden=true};
   addEventListener('message',go);
   setTimeout(()=>{if(msg.textContent==='Sending...')msg.textContent='No answer: this site blocks the hand-off. Tap Save as file instead.'},15000)}
 };

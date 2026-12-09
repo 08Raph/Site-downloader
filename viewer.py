@@ -16,7 +16,7 @@ BAR = (b'<div style="position:fixed;top:10px;left:10px;z-index:2147483647;displa
        b'<button title="Close website" aria-label="Close website" onclick="ossClose()" style="min-width:46px;min-height:42px;'
        b'border:0;border-radius:10px;background:#132a3aee;color:#fff;cursor:pointer">&#10005;</button></div>'
        b'<script>function ossClose(){fetch("%CLOSE%").finally(function(){window.close();setTimeout(function(){'
-       b'document.body.textContent="You can close this tab. Offline Site Saver is open in its own window."},300)})}'
+       b'document.body.textContent="You can close this tab. Website Downloader is open in its own window."},300)})}'
        b'document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");'
        b'if(a&&a.origin!==location.origin){e.preventDefault();alert("That page was not saved for offline use.")}},true)</script>')
 
