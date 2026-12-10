@@ -82,7 +82,8 @@ const log=t=>{if($('private').checked)t=t.replace(/https?:\/\/\S+/g,'[address hi
 const hash=s=>{let a=2166136261,b=5381;for(const c of s){a=Math.imul(a^c.charCodeAt(0),16777619);b=Math.imul(b,33)^c.charCodeAt(0)}return (a>>>0).toString(36)+(b>>>0).toString(36)};
 const EXT={'text/html':'html','text/css':'css','text/javascript':'js','application/javascript':'js','image/jpeg':'jpg','image/png':'png','image/gif':'gif','image/webp':'webp','image/svg+xml':'svg','video/mp4':'mp4','video/webm':'webm','audio/mpeg':'mp3'};
 const FILE=/\.(jpe?g|png|gif|webp|avif|svg|ico|mp4|webm|mov|m4v|mp3|wav|ogg|pdf|zip)$/i;
-function css(s,base,fn){return s.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)\3/gi,(m,q,a,q2,b)=>a?`url("${link(a,base,'asset',fn)}")`:`@import "${link(b,base,'asset',fn)}"`)}
+const undef=s=>s.replace(/:not\(\s*:defined\s*\)/gi,':not(*)').replace(/:defined\b/gi,'');
+function css(s,base,fn){return undef(s).replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)\3/gi,(m,q,a,q2,b)=>a?`url("${link(a,base,'asset',fn)}")`:`@import "${link(b,base,'asset',fn)}"`)}
 function link(v,base,kind,fn){v=v.trim();if(!v||/^(#|data:|mailto:|tel:|javascript:|blob:)/i.test(v))return v;try{const u=new URL(v,base);if(!/^https?:$/.test(u.protocol))return v;const h=u.hash;u.hash='';const n=fn(u.href,kind);return n?n+h:u.href+h}catch{return v}}
 function page(text,base,fn){
  const d=new DOMParser().parseFromString(text,'text/html'),all=s=>d.querySelectorAll(s);
@@ -464,7 +465,7 @@ async function crawl(start,limit,st){
    await w.close();w=null;total+=got;pend-=got;held=0;count++;saved.set(url,name);saved.set(final,name);log(`Saved (${depth} clicks away)${pr(job)?' [your pick]':''}: ${url}`);if(slow>1)slow=Math.max(1,slow*0.97);if(Date.now()-lastState>8000)await saveState();if(job.isPage||url===start)cs.done=(cs.done||0)+1;
    if(isText){const ch=header.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8';let dec;try{dec=new TextDecoder(ch)}catch{dec=new TextDecoder()}
     const text=dec.decode(await new Blob(chunks).arrayBuffer());if(type==='text/html'&&text.length<30000&&SOFT.test(text)){await files.removeEntry(name).catch(()=>{});saved.delete(url);saved.delete(final);total-=got;count--;challenged=true;log('Human verification page skipped: '+url);if(url===start)todo.length=0;return}
-    {const t={name,final,type,ch};if(!cs.info.has(name)){texts.push(t);cs.info.set(name,t)}}textBytes+=text.length*2;if(type==='text/html'){htmlSet(url,{text,final});if(url===start)autoPick()}
+    {const t={name,final,type,ch};if(!cs.info.has(name)){texts.push(t);cs.info.set(name,t)}}textBytes+=text.length*2;if(type==='text/html'){htmlSet(url,{text,final});if(url===start){autoPick();const b=(text.split(/<body[^>]*>/i)[1]||'').replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/gi,' ').replace(/\s+/g,' ').trim();if(b.length<300&&!pre.size)log('Note: this website builds its pages with JavaScript (like YouTube), so a direct download can look blank. Use the bookmark instead: it saves the page as Safari shows it.')}}
     const found=(u,kind)=>{if(isAd(u))return;const isPage=kind==='page'?1:0;if(job.only&&isPage)return;if(pre.size&&!pre.has(u)&&$('strict').checked&&!$('relay').value.trim()){cs.skip.add(u);return}if(pre.size&&new URL(u).origin===preOrigin&&!pre.has(u)&&(isPage||!$('relay').value.trim()))return;if(isPage&&new URL(u).host===host&&!cs.pages.has(u))cs.pages.set(u,1);if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0,fromPrio:!isPage&&pr(job)>0,only:job.only})}};
     type==='text/css'?css(text,final,found):page(text,final,found);
     // If this is the start page (or one of its numbered pages), treat its 1 2 3 / Next pages as part of it: download them first.
@@ -539,12 +540,14 @@ if(inBrowser){$('pick').hidden=true;try{if(!localStorage.getItem('gb'))$('gb').v
 // and removes them on the element to(e) (the element itself in the viewer, its copy when the bookmark takes a snapshot).
 // Returns how many things it changed. Only full-screen layers with words like agree/accept/terms/18+ (or empty dark/blurred backdrops) are removed.
 function unblock(D,to){const W=D.defaultView,B=D.body;if(!W||!B)return 0;const vw=W.innerWidth||1,vh=W.innerHeight||1,bodyLen=(B.innerText||'').length,kill=[],clear=[],small=[];
+ const AB=/ad ?-?block|adblock|ads? (are|is) blocked|whitelist|allowlist|disable (your |the )?ad|turn off (your |the )?ad|support us by (allowing|disabling)|security (reasons|issue|risk|check)|unusual (activity|traffic)|cannot be displayed in a frame|refused to connect/i,ABID=/ad-?block|adblk|adb-|ab-?detect|anti-?ad|blocker|security-?warn/i;
  const RX=/\b(agree|accept|i understand|terms|conditions|consent|cookies?|privacy|over 18|18\+|age|verify|continue|enter|subscribe|sign ?up|log ?in|disclaimer|allow)\b/i;
  const alpha=c=>{const m=/rgba?\(([^)]+)\)/.exec(c||'');if(!m)return 0;const v=m[1].split(/[ ,\/]+/).filter(Boolean);return v.length>3?parseFloat(v[3]):1};
  for(const e of B.querySelectorAll('*')){if(kill.some(k=>k.contains(e)))continue;let s,r;try{s=W.getComputedStyle(e);r=e.getBoundingClientRect()}catch(x){continue}
   const cover=Math.max(0,Math.min(r.right,vw)-Math.max(r.left,0))*Math.max(0,Math.min(r.bottom,vh)-Math.max(r.top,0))/(vw*vh),z=parseInt(s.zIndex)||0;
   const blur=/blur/.test(s.filter+' '+(s.backdropFilter||'')+' '+(s.webkitBackdropFilter||''));
   if(blur)(cover>=0.3?clear:small).push(e);
+  {const t0=(e.innerText||'').trim();if(t0.length&&t0.length<3000&&AB.test(t0.slice(0,1500))&&(/fixed|sticky/.test(s.position)||z>=100||(t0.length<600&&ABID.test((e.id||'')+' '+(typeof e.className==='string'?e.className:'')))||(cover>=0.3&&t0.length<Math.max(1500,bodyLen*0.3)))){kill.push(e);continue}}
   if(cover<0.4||!(s.position==='fixed'||(s.position==='absolute'&&z>=100)))continue;
   const t=(e.innerText||'').trim();
   if(t.length<2){if(z>0&&(blur||(alpha(s.backgroundColor)>0&&alpha(s.backgroundColor)<1)))kill.push(e)}
@@ -555,6 +558,10 @@ function unblock(D,to){const W=D.defaultView,B=D.body;if(!W||!B)return 0;const v
  for(const e of[D.documentElement,B]){let s;try{s=W.getComputedStyle(e)}catch(x){continue}const c=to(e);if(!c||!c.style)continue;
   if(/hidden|clip/.test(s.overflow+s.overflowY)||s.position==='fixed'||s.pointerEvents==='none'){n++;c.style.setProperty('overflow','auto','important');c.style.setProperty('overflow-y','auto','important');c.style.setProperty('pointer-events','auto','important');if(s.position==='fixed'){c.style.setProperty('position','static','important');c.style.setProperty('top','auto','important')}}}
  for(const e of D.querySelectorAll('[inert]')){const c=to(e);if(c){c.removeAttribute('inert');n++}}
+ // Pages hidden until a script says it is safe (anti-framing, "loading" screens): show them.
+ {const tl=(B.textContent||'').length,shown=e=>{const c=to(e);if(!c||!c.style)return;c.style.setProperty('display',e===D.documentElement||e===B?'block':'','important');c.style.setProperty('visibility','visible','important');c.style.setProperty('opacity','1','important');n++};
+  for(const e of[D.documentElement,B,...B.children]){let s;try{s=W.getComputedStyle(e)}catch(x){continue}const big=e===D.documentElement||e===B||(e.textContent||'').length>tl*0.6;
+   if(big&&(s.display==='none'||s.visibility==='hidden'||parseFloat(s.opacity)<0.1))shown(e)}}
  for(const e of kill){const c=to(e);if(c)c.remove()}
  return n}
 const bm=async(APP,UB)=>{
@@ -562,7 +569,7 @@ const bm=async(APP,UB)=>{
  // Snapshot exactly what is on screen: styles added by scripts, open shadow parts, typed form values, drawings (canvas) and lazy photos.
  const snapDoc=D=>{const E=D.documentElement,L=[E,...E.querySelectorAll('*')],root=E.cloneNode(true),C=[root,...root.querySelectorAll('*')],rt=sh=>{try{return[...sh.cssRules].map(r=>r.cssText).join('\n')}catch(e){return''}};
   if(L.length===C.length)for(let i=0;i<L.length;i++){const l=L[i],c=C[i],n=l.nodeName;try{
-   if(n==='STYLE'&&l.sheet){const t=rt(l.sheet),o=c.textContent.trim().length;if(t&&(!o||t.length>o*1.3))c.textContent=t}
+   if(n==='STYLE'&&l.sheet){const t=rt(l.sheet),o=c.textContent.trim().length;if(t&&(!o||t.length>o*1.3))c.textContent=t;c.textContent=c.textContent.replace(/:not\(\s*:defined\s*\)/gi,':not(*)').replace(/:defined\b/gi,'')}
    else if(n==='INPUT'){if(/^(checkbox|radio)$/i.test(l.type)){if(l.checked)c.setAttribute('checked','');else c.removeAttribute('checked')}else if(!/^(password|file|hidden)$/i.test(l.type))c.setAttribute('value',l.value)}
    else if(n==='TEXTAREA')c.textContent=l.value;
    else if(n==='OPTION'){if(l.selected)c.setAttribute('selected','');else c.removeAttribute('selected')}
@@ -694,11 +701,11 @@ const bm=async(APP,UB)=>{
  const render=u=>queueR(()=>new Promise(res=>{const f=document.createElement('iframe');f.id='oss-render';f.setAttribute('aria-hidden','true');f.tabIndex=-1;
   f.style.cssText='position:fixed;left:0;top:0;width:'+innerWidth+'px;height:'+innerHeight+'px;border:0;opacity:0;pointer-events:none;z-index:-1';
   let fin=false;const nap=ms=>new Promise(r=>setTimeout(r,ms));
-  const read=()=>{try{const D=f.contentDocument;if(!D||!D.documentElement||D.location.href==='about:blank')return null;return{html:snapDoc(D),url:D.location.href.split('#')[0]}}catch(e){return null}};
+  const read=()=>{try{const D=f.contentDocument;if(!D||!D.documentElement||D.location.href==='about:blank')return null;return{html:snapDoc(D),url:D.location.href.split('#')[0],txt:(D.body&&D.body.innerText||'').trim()}}catch(e){return null}};
   const end=()=>{if(fin)return;fin=true;clearTimeout(tm);const v=read();f.remove();res(v)},tm=setTimeout(end,25000);
   f.onload=async()=>{try{const w=f.contentWindow;await nap(1200+Math.random()*800);const H=w.document.documentElement.scrollHeight;for(let y=1;y<=6&&!fin;y++){w.scrollTo(0,H*y/6);await nap(200+Math.random()*250)}w.scrollTo(0,0);await nap(500)}catch(e){}end()};
   f.src=u;document.body.append(f)}));
- let xo=0;
+ let xo=0,framebad=0;
  const one=async(u,d,isPage,force)=>{if(!force&&!allowed(u))return;
   try{if(u===start){put(u,'text/html;charset=utf-8',u,enc.encode(snap).buffer);pages++;scan(snap,u,d,u);return}
    const r=await grab(u);good();const t=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase(),final=r.url.split('#')[0],k=typeOf(t);
@@ -707,7 +714,8 @@ const bm=async(APP,UB)=>{
     if(t==='text/css'){cssRefs(dec.decode(b),final);if(!want.other&&!force)return}put(u,t,final,b);return}
    let text=await r.text();
    if(text.length<30000&&/<title>[^<]*(just a moment|attention required|verify you are human|security check)/i.test(text))return;
-   if(look.value==='always'||(look.value==='auto'&&built(text))){const v=await render(final);if(v&&new URL(v.url).origin===O&&!/<title>[^<]*(just a moment|attention required|verify you are human)/i.test(v.html))text=v.html}
+   if(look.value==='always'||(look.value==='auto'&&built(text))){const v=await render(final);const raw=(text.split(/<body[^>]*>/i)[1]||'').replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/gi,' ').replace(/\s+/g,' ').trim().length;
+    if(v&&new URL(v.url).origin===O&&!/<title>[^<]*(just a moment|attention required|verify you are human|access denied|blocked)/i.test(v.html)&&!(v.txt.length<1500&&/security|blocked|refused|cannot be displayed|ad ?block|unusual (activity|traffic)/i.test(v.txt))&&(v.txt.length>=80||v.txt.length>=raw))text=v.html;else if(v)framebad++}
    put(u,'text/html;charset=utf-8',final,enc.encode(text).buffer);pages++;scan(text,final,d,u)}
   catch(e){const n=(tries.get(u)||0)+1;tries.set(u,n);const it=[u,d,isPage,force],busyErr=e.message==='429'||e.message==='503';
    if(busyErr&&n<10){slow(e.wait||0);if(nw.checked)later.push(it);else requeue(it);show()}
@@ -728,7 +736,7 @@ const bm=async(APP,UB)=>{
   lastStart=now;nextAt=now+jit(gap);starts.push(now);if(starts.length>400)starts.splice(0,200);const it=take();busy++;one(it[0],it[1],it[2],it[3]).then(()=>{busy--;next()});
   wake=setTimeout(next,Math.max(50,nextAt-now))};kick=next;next()});
  kick=()=>{};clearInterval(timer);spent+=paused?0:Date.now()-tick;
- msg.textContent='Ready: '+pages+' pages, '+files.size+' files, '+(bytes/1e6).toFixed(1)+' MB in '+clock(spent)+'.'+(later.length?' '+later.length+' files the site kept refusing were left out.':'')+(xo?' '+xo+' files on other servers would not open from here; tap Send and the app gets them through your relay.':'');
+ msg.textContent='Ready: '+pages+' pages, '+files.size+' files, '+(bytes/1e6).toFixed(1)+' MB in '+clock(spent)+'.'+(later.length?' '+later.length+' files the site kept refusing were left out.':'')+(framebad?' '+framebad+' pages refused the hidden frame, so their plain version was saved.':'')+(xo?' '+xo+' files on other servers would not open from here; tap Send and the app gets them through your relay.':'');
  stopb.hidden=pauseb.hidden=skipb.hidden=look.hidden=spd.hidden=custom.hidden=nwl.hidden=tapb.hidden=true;tapOn=false;btn.hidden=fileb.hidden=false;btn.textContent='Send to Offline Site Saver';fileb.textContent='Save as file (works every time)';
  fileb.onclick=async()=>{const list=[...files],head=enc.encode(JSON.stringify({oss:2,start:start,files:list.map(x=>[x[0],x[1].t,x[1].f,x[1].b.size])})),len=new Uint8Array(4);
   new DataView(len.buffer).setUint32(0,head.length);

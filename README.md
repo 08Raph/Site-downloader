@@ -3,6 +3,7 @@
 One repo, three ways to use it.
 
 ## What's new
+- **No more ad-blocker / security warnings or blank pages.** "You're using an ad blocker" and "security" warnings are left out of saved copies (and removed when you open older ones). Pages that hide themselves inside frames, or that are built from script-made parts like YouTube, no longer save as blank pages. If a page refuses the bookmark's hidden frame, its plain version is saved instead. A direct download of a JavaScript-built site now tells you to use the bookmark.
 - **Terms / age / cookie pop-ups no longer trap you.** When a site's "Do you agree?" pop-up blurs the page, the saved copy now leaves out the pop-up, its dark or blurred backdrop and the scroll lock. Sites saved before this update are fixed when you open them, and the viewer has an **Unblock** button if one slips through. Your live tab is not changed.
 - **Random timing (jitter).** Requests never go out at a steady rate: each gap is random (40% to 160% of the chosen speed) with an occasional longer pause. Web app: pick a Speed in the Download tab. The bookmark and the desktop app do the same.
 - **The bookmark saves everything, with the real look.** No more Photos / Videos / Other ticks: it always saves pages, photos, videos, styles, fonts and icons. Pages are saved as Safari shows them, including styles added by scripts, shadow parts, typed form values and drawings. Pages built by JavaScript are opened in a hidden frame first (Page look setting in the bookmark box: Automatic, Open every page, or Fast).
