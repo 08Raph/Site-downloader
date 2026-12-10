@@ -73,7 +73,7 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <button id="pReload" class="ghost">Reload page</button><button id="pSmall" class="ghost" aria-label="Smaller text">A&#8722;</button><button id="pBig" class="ghost" aria-label="Bigger text">A+</button></p>
 <label><input type="checkbox" id="pPre" checked style="display:inline;width:auto"> Preload the links on each page (faster browsing, uses more data)</label></div>
 <div id="pload" hidden></div><p id="phint"></p></div>
-<div id="viewer" hidden><div id="vbar"><button id="vback" aria-label="Back to the previous page" disabled>&#8592;</button><button id="vfwd" aria-label="Forward" disabled>&#8594;</button><span id="vtitle"></span><button id="vhl" aria-label="Highlight what is not saved yet" style="font-size:1rem">&#11015; Missing</button><button id="vdl" hidden style="font-size:1rem;background:#e0a100">Download</button><button id="vclose" aria-label="Close website and return to the app">&#10005;</button></div></div>
+<div id="viewer" hidden><div id="vbar"><button id="vback" aria-label="Back to the previous page" disabled>&#8592;</button><button id="vfwd" aria-label="Forward" disabled>&#8594;</button><span id="vtitle"></span><button id="vub" aria-label="Remove pop-ups and blur that block this page" style="font-size:1rem">Unblock</button><button id="vhl" aria-label="Highlight what is not saved yet" style="font-size:1rem">&#11015; Missing</button><button id="vdl" hidden style="font-size:1rem;background:#e0a100">Download</button><button id="vclose" aria-label="Close website and return to the app">&#10005;</button></div></div>
 <div id="toast" hidden></div>
 <script src="crypto.js"></script>
 <script>
@@ -225,6 +225,7 @@ function markMissing(){const f=$('vframe');let d,href;try{d=f.contentDocument;hr
  toast(n?n+' things on this page are not saved (orange). Tap the ones you want, then tap Download.':'Everything on this page is saved.')}
 function updateDl(){$('vdl').hidden=!hlPicked.size;$('vdl').textContent='Download '+hlPicked.size;$('vhl').textContent=hlOn?'\u2715 Highlight':'\u2B07 Missing'}
 $('vhl').onclick=()=>{hlOn=!hlOn;markMissing()};
+$('vub').onclick=()=>{let n=0;try{n=unblock($('vframe').contentDocument,e=>e)}catch{}toast(n?'Removed what was blocking the page.':'Nothing blocking was found on this page.')};
 $('vdl').onclick=()=>{if(busy){toast('Another download is running. Press Stop first.');return}if(!hlPicked.size)return;
  extraJobs=[...hlPicked].map(([url,isPage])=>({url,depth:1,isPage,tries:0,fromPrio:true,only:1}));hlPicked.clear();reopen={id:viewId,title:viewTitle};hlOn=false;closeViewer();run(viewId)};
 function hlTap(e,d,href){const el=e.target.closest&&e.target.closest('a[href],area[href],img,video,audio');if(!el)return false;const u=missUrl(el,href);if(!u)return false;
@@ -238,6 +239,7 @@ function frameLoaded(f){let w,d,href;try{w=f.contentWindow;href=w.location.href;
  if(stack.length>1&&href===stack[stack.length-2])fwd.push(stack.pop());else if(href!==stack[stack.length-1]){if(fwd.length&&href===fwd[fwd.length-1])fwd.pop();else fwd=[];stack.push(href)}
  $('vback').disabled=stack.length<2;$('vfwd').disabled=!fwd.length;$('vtitle').textContent=d.title||'';
  d.querySelectorAll('a[target]').forEach(a=>a.target='_self');
+ setTimeout(()=>{try{if(unblock(d,e=>e))toast('Removed a pop-up that was blocking this page.')}catch{}},300);
  if(hlOn)setTimeout(markMissing,0);
  d.addEventListener('click',e=>{if(hlOn&&hlTap(e,d,href))return;const a=e.target.closest&&e.target.closest('a[href]');if(a&&new URL(a.href,href).origin!==location.origin){e.preventDefault();
   let u;try{u=new URL(a.getAttribute('href'),href);u.hash='';u=u.href}catch{toast('That page was not saved offline.');return}
@@ -533,7 +535,29 @@ if(inBrowser){$('pick').hidden=true;try{if(!localStorage.getItem('gb'))$('gb').v
  if('serviceWorker' in navigator&&window.caches){navigator.serviceWorker.register('sw.js').catch(e=>$('status').textContent='Offline mode failed: '+e.message);
   $('status').textContent='Ready.';caches.delete('saved-site')}
  else{$('go').disabled=true;$('status').textContent='This browser cannot save sites. Open the page in Safari, not in private mode.'}}
-const bm=async(APP)=>{
+// Finds "Do you agree to the terms?", age, cookie and sign-up pop-ups that cover the page, plus the blur and scroll lock behind them,
+// and removes them on the element to(e) (the element itself in the viewer, its copy when the bookmark takes a snapshot).
+// Returns how many things it changed. Only full-screen layers with words like agree/accept/terms/18+ (or empty dark/blurred backdrops) are removed.
+function unblock(D,to){const W=D.defaultView,B=D.body;if(!W||!B)return 0;const vw=W.innerWidth||1,vh=W.innerHeight||1,bodyLen=(B.innerText||'').length,kill=[],clear=[],small=[];
+ const RX=/\b(agree|accept|i understand|terms|conditions|consent|cookies?|privacy|over 18|18\+|age|verify|continue|enter|subscribe|sign ?up|log ?in|disclaimer|allow)\b/i;
+ const alpha=c=>{const m=/rgba?\(([^)]+)\)/.exec(c||'');if(!m)return 0;const v=m[1].split(/[ ,\/]+/).filter(Boolean);return v.length>3?parseFloat(v[3]):1};
+ for(const e of B.querySelectorAll('*')){if(kill.some(k=>k.contains(e)))continue;let s,r;try{s=W.getComputedStyle(e);r=e.getBoundingClientRect()}catch(x){continue}
+  const cover=Math.max(0,Math.min(r.right,vw)-Math.max(r.left,0))*Math.max(0,Math.min(r.bottom,vh)-Math.max(r.top,0))/(vw*vh),z=parseInt(s.zIndex)||0;
+  const blur=/blur/.test(s.filter+' '+(s.backdropFilter||'')+' '+(s.webkitBackdropFilter||''));
+  if(blur)(cover>=0.3?clear:small).push(e);
+  if(cover<0.4||!(s.position==='fixed'||(s.position==='absolute'&&z>=100)))continue;
+  const t=(e.innerText||'').trim();
+  if(t.length<2){if(z>0&&(blur||(alpha(s.backgroundColor)>0&&alpha(s.backgroundColor)<1)))kill.push(e)}
+  else if(RX.test(t.slice(0,3000))&&t.length<Math.max(4000,bodyLen*0.5))kill.push(e)}
+ if(kill.length)clear.push(...small);
+ let n=kill.length+clear.length;
+ for(const e of clear){const c=to(e);if(c&&c.style){c.style.setProperty('filter','none','important');c.style.setProperty('backdrop-filter','none','important');c.style.setProperty('-webkit-backdrop-filter','none','important')}}
+ for(const e of[D.documentElement,B]){let s;try{s=W.getComputedStyle(e)}catch(x){continue}const c=to(e);if(!c||!c.style)continue;
+  if(/hidden|clip/.test(s.overflow+s.overflowY)||s.position==='fixed'||s.pointerEvents==='none'){n++;c.style.setProperty('overflow','auto','important');c.style.setProperty('overflow-y','auto','important');c.style.setProperty('pointer-events','auto','important');if(s.position==='fixed'){c.style.setProperty('position','static','important');c.style.setProperty('top','auto','important')}}}
+ for(const e of D.querySelectorAll('[inert]')){const c=to(e);if(c){c.removeAttribute('inert');n++}}
+ for(const e of kill){const c=to(e);if(c)c.remove()}
+ return n}
+const bm=async(APP,UB)=>{
  const old=document.getElementById('oss-box');if(old)old.remove();
  // Snapshot exactly what is on screen: styles added by scripts, open shadow parts, typed form values, drawings (canvas) and lazy photos.
  const snapDoc=D=>{const E=D.documentElement,L=[E,...E.querySelectorAll('*')],root=E.cloneNode(true),C=[root,...root.querySelectorAll('*')],rt=sh=>{try{return[...sh.cssRules].map(r=>r.cssText).join('\n')}catch(e){return''}};
@@ -545,6 +569,7 @@ const bm=async(APP)=>{
    else if(n==='IMG'){const cs=l.currentSrc,sv=c.getAttribute('src')||'';if(cs&&/^https?:/.test(cs)&&(!sv||/^data:/.test(sv)))c.setAttribute('src',cs)}
    else if(n==='CANVAS'&&l.width&&l.height){const im=D.createElement('img');im.src=l.toDataURL();for(const a of['class','style','id'])if(l.hasAttribute(a))im.setAttribute(a,l.getAttribute(a));im.width=l.clientWidth||l.width;im.height=l.clientHeight||l.height;c.replaceWith(im)}
    if(l.shadowRoot&&!c.querySelector(':scope>template[shadowrootmode]')){const t=D.createElement('template');t.setAttribute('shadowrootmode','open');let h=l.shadowRoot.innerHTML;for(const sh of l.shadowRoot.adoptedStyleSheets||[])h='<style>'+rt(sh)+'</style>'+h;t.innerHTML=h;c.prepend(t)}}catch(e){}}
+  if(L.length===C.length)try{const M=new Map();L.forEach((l,i)=>M.set(l,C[i]));UB(D,e=>M.get(e))}catch(e){}
   try{const ad=[...(D.adoptedStyleSheets||[])].map(rt).join('\n');if(ad){const st=D.createElement('style');st.textContent=ad;(root.querySelector('head')||root).append(st)}}catch(e){}
   root.querySelectorAll('#oss-box,#oss-render').forEach(e=>e.remove());
   return'<!doctype html>\n'+root.outerHTML};
@@ -720,7 +745,7 @@ const bm=async(APP)=>{
   addEventListener('message',go);
   setTimeout(()=>{if(msg.textContent==='Sending...')msg.textContent='No answer: this site blocks the hand-off. Tap Save as file instead.'},15000)}
 };
-const bmCode=()=>{const app=location.href.split('#')[0].split('?')[0];return 'javascript:'+encodeURIComponent('('+bm.toString()+')('+JSON.stringify(app)+')')};
+const bmCode=()=>{const app=location.href.split('#')[0].split('?')[0];return 'javascript:'+encodeURIComponent('('+bm.toString()+')('+JSON.stringify(app)+','+unblock.toString()+')')};
 $('bmText').value=bmCode();
 $('copyBm').onclick=async()=>{const t=bmCode();$('bmText').value=t;try{await navigator.clipboard.writeText(t);$('status').textContent='Copied. Now make the bookmark (see the steps).'}catch{$('bmText').select();$('status').textContent='Could not copy by itself. Touch and hold the code box, choose Select All, then Copy.'}};
 addEventListener('message',e=>{
