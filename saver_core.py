@@ -7,12 +7,24 @@ Saves a website to a folder using a REAL Chrome/Chromium window.
 - It follows robots.txt and only saves pages from the site you enter.
 It does not solve CAPTCHAs, hide that it is automated, or use proxies.
 """
-import hashlib, html, os, queue, re, sys, threading, time
+import hashlib, html, os, queue, random, re, sys, threading, time
 from urllib.parse import urljoin, urlparse, urldefrag, quote
 from urllib.robotparser import RobotFileParser
 
 APP_DIR = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.abspath(__file__))
-PROFILE = os.path.join(APP_DIR, 'browser-profile')  # keeps your passed checks between runs
+PROFILE = os.path.join(APP_DIR, 'browser-profile')
+
+
+def jitter_sleep(avg=1.0):
+    """Wait a random time around avg seconds (40% to 160%), with an occasional longer pause,
+    so requests never go out at a steady rate."""
+    t = avg * random.uniform(0.4, 1.6)
+    r = random.random()
+    if r < 0.06:
+        t += avg * random.uniform(2, 6) + 0.8
+    elif r < 0.08:
+        t += random.uniform(2.5, 8.5)
+    time.sleep(t)  # keeps your passed checks between runs
 
 EXT = {'text/html': 'html', 'text/css': 'css', 'text/javascript': 'js', 'application/javascript': 'js',
        'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif',
@@ -246,7 +258,7 @@ class Saver:
                 return None
             raw = re.sub(r'^http:', 'https:', snap['url'])
             raw = re.sub(r'/web/(\d+)/', r'/web/\1id_/', raw, count=1)
-            time.sleep(1)
+            jitter_sleep(1.0)
             a = ctx.request.get(raw, timeout=60000)
             return a if a.ok else None
         except Exception:
@@ -354,7 +366,7 @@ class Saver:
                     continue
                 seen.add(u)
                 todo.append((u, depth, 'file') if DOWNLOAD_RE.search(p.path) else (u, depth + 1, 'page'))
-            time.sleep(1)  # be gentle with the site
+            jitter_sleep(1.0)  # be gentle with the site: random gaps, never a steady rate
         if self.full:
             self.log('Stopped: size limit reached.')
 

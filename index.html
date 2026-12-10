@@ -3,7 +3,7 @@
 :root{--bg:#e8eef2;--ink:#132a3a;--box:#fff;--go:#0b6e69;color-scheme:light}
 @media(prefers-color-scheme:dark){:root{--bg:#10202b;--ink:#e3eef4;--box:#182e3d;--go:#27a59d;color-scheme:dark}}
 body{margin:auto;max-width:46rem;padding:1.5rem;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
-label{display:block;margin:.8rem 0}input{display:block;width:100%;box-sizing:border-box;padding:.6rem;font:inherit;background:var(--box);color:var(--ink);border:1px solid var(--ink)}
+label{display:block;margin:.8rem 0}input,select{display:block;width:100%;box-sizing:border-box;padding:.6rem;font:inherit;background:var(--box);color:var(--ink);border:1px solid var(--ink)}
 button{min-height:44px;font:inherit;padding:.5rem 1rem;margin:0 .5rem .5rem 0;border:2px solid var(--go);background:var(--go);color:#fff;cursor:pointer}button:disabled{opacity:.4}
 progress{width:100%;height:1.5rem;accent-color:var(--go)}pre{height:18rem;overflow:auto;background:var(--box);padding:.8rem;white-space:pre-wrap;word-break:break-all;font-size:13px}
 button.tab{background:transparent;color:var(--ink);border-color:var(--ink)}button.tab.on{background:var(--go);color:#fff;border-color:var(--go)}
@@ -30,6 +30,7 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <label>Verification cookie (optional, relay only, remembered on this device)<input id="cookie" type="password" placeholder="cf_clearance=..." autocapitalize="off" autocorrect="off" autocomplete="off"></label>
 <label>Browser user agent (optional, must match the browser that passed the check, remembered)<input id="ua" placeholder="Mozilla/5.0 ..." autocapitalize="off" autocorrect="off" autocomplete="off"></label></details>
 <label>Max GB<input id="gb" type="number" value="25" min="0.001" step="any"></label>
+<label>Speed (the time between requests is always random, so it never ticks at a steady rate)<select id="speed"><option value="0.5">Gentle: about 1 request every 2 seconds</option><option value="1.5" selected>Normal: about 1 to 2 requests a second</option><option value="4">Fast: about 4 a second</option><option value="10">Fastest: about 10 a second</option></select></label>
 <p><label><input type="checkbox" id="nolimit" style="display:inline;width:auto"> No size limit: keep downloading until the website is done or this device runs out of space</label></p>
 <p><label><input type="checkbox" id="series" checked style="display:inline;width:auto"> If the website has numbered pages (1 2 3, Next) on the page I start from, download all of them first, as part of that page</label></p>
 <p><label><input type="checkbox" id="choose" checked style="display:inline;width:auto"> While downloading, let me choose pages to download first</label></p>
@@ -43,8 +44,7 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <p>This tool never solves the check for you. You pass it yourself in Safari, then a bookmark saves the site from that same verified tab (same cookies, same connection), and hands it to this app.</p>
 <ol><li>Tap <b>Copy bookmark code</b> below.</li><li>Bookmark this page in Safari (Share &gt; Add Bookmark). Then edit that bookmark and replace its address with the copied code.</li><li>Open the protected site in Safari and pass the check.</li><li>Tap the bookmark (address bar &gt; Favorites). Wait until it says Ready, tap <b>Send</b>. This app opens and finishes the save.</li></ol>
 <p>Pictures hosted on other domains need the relay address above, or they stay online-only. The code is below too, in case copying is blocked.</p>
-<p><b>What the bookmark saves</b> (tick any mix; you can also change it in the bookmark box while it runs):</p><p id="bmTypes"><label><input type="checkbox" value="page" checked style="display:inline;width:auto"> Pages and text</label><br><label><input type="checkbox" value="photo" checked style="display:inline;width:auto"> Photos</label><br><label><input type="checkbox" value="video" checked style="display:inline;width:auto"> Videos</label><br><label><input type="checkbox" value="other" checked style="display:inline;width:auto"> Other files (styles, fonts, documents; needed for pages to look right)</label></p>
-<p>Want several? Tick what you want, copy the code, and make one bookmark for each. Name them so you can tell them apart.</p>
+<p><b>What the bookmark saves:</b> everything. Pages exactly as Safari shows them (menus, styles, fonts, icons, layout), plus every photo, video and file it finds. Pages built by JavaScript are opened in a hidden frame so the saved copy keeps their look. Photos and videos on other servers that block the bookmark are fetched by this app through your relay after you tap Send.</p>
 <button id="copyBm">Copy bookmark code</button><textarea id="bmText" readonly rows="3" style="width:100%;box-sizing:border-box;font-size:12px"></textarea>
 <p><b>If Send does not link up</b> (some protected sites block the hand-off, and the Home Screen app keeps its data separate from Safari): in the bookmark box tap <b>Save as file</b> and save it to Files. Then open this app, wherever you use it, and tap <b>Import package file</b>.</p>
 <button id="importPkg">Import package file</button><input type="file" id="pkgFile" hidden></details>
@@ -104,6 +104,7 @@ function page(text,base,fn){
   box.id='oss-videos';box.dataset.pending=pend.join(' ');
   if(!vbox&&(box.querySelector('video')||pend.length)&&d.body){box.style.cssText='padding:8px;background:#111';d.body.prepend(box)}
   if(!box.querySelector('video'))box.style.display='none';else box.style.display=''}
+const rw=R=>{const all=s=>R.querySelectorAll(s);all('script').forEach(e=>e.remove());
  all('[integrity],[crossorigin]').forEach(e=>{e.removeAttribute('integrity');e.removeAttribute('crossorigin')});
  all('a[href],area[href],link[href],[src],[poster],[srcset]').forEach(e=>{
   const tag=e.localName;if(tag==='link'&&!/stylesheet|icon|preload/i.test(e.rel))return;
@@ -113,6 +114,9 @@ function page(text,base,fn){
   const s=e.getAttribute('srcset');if(s)e.setAttribute('srcset',s.split(/,\s+|,(?=https?:|\/)/).map(i=>{const[u,...r]=i.trim().split(/\s+/);return[link(u,base,'asset',fn),...r].join(' ')}).join(', '))});
  all('style').forEach(e=>e.textContent=css(e.textContent,base,fn));
  all('[style]').forEach(e=>e.setAttribute('style',css(e.getAttribute('style'),base,fn)));
+ all('use,image,feImage').forEach(e=>{for(const a of['href','xlink:href']){const v=e.getAttribute(a);if(v&&v[0]!=='#')e.setAttribute(a,link(v,base,'asset',fn))}});
+ all('object[data]').forEach(e=>e.setAttribute('data',link(e.getAttribute('data'),base,'asset',fn)))};
+ rw(d);{const ts=[...all('template')];for(let i=0;i<ts.length&&i<2000;i++){rw(ts[i].content);ts.push(...ts[i].content.querySelectorAll('template'))}}
  const m=d.createElement('meta');m.setAttribute('charset','utf-8');d.head.prepend(m);
  return (d.doctype?'<!doctype html>\n':'')+d.documentElement.outerHTML}
 const pre=new Map();let preOrigin='';
@@ -420,7 +424,7 @@ const pagerLinks=(doc,base)=>{const out=new Set(),cur=new URL(base);
 async function crawl(start,limit,st){
  for(const k of Object.keys(rules))delete rules[k];
  const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(st?.saved||[]),seen=new Set(st?.seen||[start]),texts=st?.texts||[];
- let todo=st?.todo||[{url:start,depth:0,isPage:0,tries:0}],total=st?.total||0,count=st?.count||0,host=st?.host||new URL(start).host,lastState=Date.now(),challenged=false,textBytes=0,full=false,chk=0;pHist=[];pPos=-1;peek.clear();render.clear();cs={todo,seen,saved,host,start,pages:new Map(),failed:new Set(),html:new Map(),auto:false,info:new Map(texts.map(t=>[t.name,t]))};prio.clear();for(const u of st?.prio||[])prio.add(u);
+ let todo=st?.todo||[{url:start,depth:0,isPage:0,tries:0}],total=st?.total||0,count=st?.count||0,host=st?.host||new URL(start).host,lastState=Date.now(),challenged=false,textBytes=0,full=false,chk=0;pHist=[];pPos=-1;peek.clear();render.clear();cs={todo,seen,saved,host,start,pages:new Map(),failed:new Set(),skip:new Set(),html:new Map(),auto:false,info:new Map(texts.map(t=>[t.name,t]))};prio.clear();for(const u of st?.prio||[])prio.add(u);
  for(const j of extraJobs.splice(0)){if(saved.has(j.url))continue;seen.add(j.url);todo.unshift(j);if(j.isPage)prio.add(j.url)}
  for(const j of todo)if(j.isPage)cs.pages.set(j.url,1);for(const u of saved.keys())if(saved.get(u).endsWith('.html'))cs.pages.set(u,1);
  const live=new Set();let saving=Promise.resolve();const store=async()=>{try{await write(dir,'state.json',JSON.stringify({v:1,start,host,total,count,saved:[...saved],seen:[...seen],todo:[...[...live].filter(j=>!saved.has(j.url)&&!todo.includes(j)),...todo],texts,prio:[...prio]}));
@@ -429,11 +433,16 @@ async function crawl(start,limit,st){
  if(st){log(`Continuing: ${count} files already saved, ${todo.length} left in line.`);if(saved.has(start))setTimeout(autoPick,0)}showPicker();cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
  // Several downloads at once. Maximum privacy uses fewer, with a random pause before each.
  const strict=$('strict').checked,many=strict?3:8,writing=new Set();let active=0,pause=0,pend=0,timer=0;
+ // Requests leave at random gaps around the chosen speed (40% to 160% of it, with an occasional longer pause), never at a steady rate.
+ // If the site says slow down, the gaps get longer; they shrink back slowly while things go well.
+ let slot=0,slow=1,retried=false;const again=[];
+ const jit=g=>{let x=g*(0.4+Math.random()*1.2);const q=Math.random();if(q<0.06)x+=g*(2+Math.random()*4)+800;else if(q<0.08)x+=2500+Math.random()*6000;return x};
+ const pace=async()=>{const g=1000/Math.max(0.1,+$('speed').value||1.5)*slow,now=Date.now();slot=Math.max(slot,now);const w=slot-now;slot+=jit(g);if(w>0)await new Promise(f=>setTimeout(f,w))};
  const one=async job=>{const{url,depth}=job;let name,w,mine,held=0;
   try{
    if(!pre.has(url)&&!await allowed(url)){log('Blocked by robots.txt: '+url);return}
-   let r=fromPre(url)||fromPeek(url),viaArchive=false;if(!r){if(strict)await new Promise(f=>setTimeout(f,300+Math.random()*900));r=await get(url)}
-   if(r.status===429&&++job.tries<5){log('Site asked to slow down, waiting...');pause=Date.now()+5000*job.tries;todo.push(job);return}
+   let r=fromPre(url)||fromPeek(url),viaArchive=false;if(!r){await pace();if(stopped)throw new Error('stopped');r=await get(url)}
+   if(r.status===429&&++job.tries<5){slow=Math.min(8,slow*1.6);log('Site asked to slow down, waiting and going slower...');pause=Date.now()+5000*job.tries+Math.random()*3000;todo.push(job);return}
    if(!r.ok){let blocked=r.headers.get('cf-mitigated')==='challenge';
     if(!blocked&&[403,429,503].includes(r.status)&&/html/i.test(r.headers.get('content-type')||''))blocked=CHALLENGE.test((await r.text()).slice(0,60000));
     else await r.body?.cancel().catch(()=>{});
@@ -449,12 +458,12 @@ async function crawl(start,limit,st){
    let got=0;const chunks=[],isText=type==='text/html'||type==='text/css',reader=r.body.getReader();
    for(;;){const{done,value}=await reader.read();if(done)break;got+=value.length;held=got;
     pend+=value.length;if(total+pend>limit){await reader.cancel();throw new Error('over limit')}
-    await w.write(value);if(isText)chunks.push(value);$('status').textContent=`${((total+got)/1e9).toFixed(3)} GB, ${count} files saved`;if(limit!==Infinity)$('bar').value=(total+got)/limit}
-   await w.close();w=null;total+=got;pend-=got;held=0;count++;saved.set(url,name);saved.set(final,name);log(`Saved (${depth} clicks away)${pr(job)?' [your pick]':''}: ${url}`);if(Date.now()-lastState>8000)await saveState();if(job.isPage||url===start)cs.done=(cs.done||0)+1;
+    await w.write(value);if(isText)chunks.push(value);$('status').textContent=`${((total+got)/1e9).toFixed(3)} GB, ${count} files saved, ${todo.length+active} waiting`;if(limit!==Infinity)$('bar').value=(total+got)/limit}
+   await w.close();w=null;total+=got;pend-=got;held=0;count++;saved.set(url,name);saved.set(final,name);log(`Saved (${depth} clicks away)${pr(job)?' [your pick]':''}: ${url}`);if(slow>1)slow=Math.max(1,slow*0.97);if(Date.now()-lastState>8000)await saveState();if(job.isPage||url===start)cs.done=(cs.done||0)+1;
    if(isText){const ch=header.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8';let dec;try{dec=new TextDecoder(ch)}catch{dec=new TextDecoder()}
     const text=dec.decode(await new Blob(chunks).arrayBuffer());if(type==='text/html'&&text.length<30000&&SOFT.test(text)){await files.removeEntry(name).catch(()=>{});saved.delete(url);saved.delete(final);total-=got;count--;challenged=true;log('Human verification page skipped: '+url);if(url===start)todo.length=0;return}
     {const t={name,final,type,ch};if(!cs.info.has(name)){texts.push(t);cs.info.set(name,t)}}textBytes+=text.length*2;if(type==='text/html'){htmlSet(url,{text,final});if(url===start)autoPick()}
-    const found=(u,kind)=>{if(isAd(u))return;const isPage=kind==='page'?1:0;if(job.only&&isPage)return;if(pre.size&&!pre.has(u)&&$('strict').checked&&!$('relay').value.trim())return;if(pre.size&&new URL(u).origin===preOrigin&&!pre.has(u))return;if(isPage&&new URL(u).host===host&&!cs.pages.has(u))cs.pages.set(u,1);if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0,fromPrio:!isPage&&pr(job)>0,only:job.only})}};
+    const found=(u,kind)=>{if(isAd(u))return;const isPage=kind==='page'?1:0;if(job.only&&isPage)return;if(pre.size&&!pre.has(u)&&$('strict').checked&&!$('relay').value.trim()){cs.skip.add(u);return}if(pre.size&&new URL(u).origin===preOrigin&&!pre.has(u)&&(isPage||!$('relay').value.trim()))return;if(isPage&&new URL(u).host===host&&!cs.pages.has(u))cs.pages.set(u,1);if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0,fromPrio:!isPage&&pr(job)>0,only:job.only})}};
     type==='text/css'?css(text,final,found):page(text,final,found);
     // If this is the start page (or one of its numbered pages), treat its 1 2 3 / Next pages as part of it: download them first.
     if(type==='text/html'&&(url===start||job.series)&&$('series').checked&&!job.only)for(const p of pagerLinks(new DOMParser().parseFromString(text,'text/html'),final)){
@@ -466,7 +475,7 @@ async function crawl(start,limit,st){
    if(e.name==='QuotaExceededError'){full=true;todo.push(job);log('This device is out of space, so downloading stopped here. The pages saved so far will still work.');return}
    if(e.message==='over limit')log('Skipped (over limit): '+url);
    else if(++job.tries<(pr(job)?5:3))todo.push(job);
-   else{cs.failed.add(url);log(`Failed: ${url} (${e.name==='TypeError'?'the site blocked browser access, or the connection failed':e.message})`)}}
+   else{cs.failed.add(url);if(!retried)again.push(job);log(`Failed: ${url} (${e.name==='TypeError'?'the site blocked browser access, or the connection failed':e.message})`)}}
   finally{pend-=held;if(mine)writing.delete(mine)}
   if(inBrowser&&count>=chk+15){chk=count;const e=await navigator.storage?.estimate?.().catch(()=>null);if(e?.quota){if(limit===Infinity)$('bar').value=e.usage/e.quota;if(e.quota-e.usage<30e6+textBytes){full=true;log('This device is almost out of space, so downloading stopped here. The pages saved so far will still work.');}}}
  };
@@ -474,6 +483,7 @@ async function crawl(start,limit,st){
   if(!stopped&&!full&&todo.length&&Date.now()<pause){clearTimeout(timer);timer=setTimeout(next,250);return}
   while(active<many&&todo.length&&!stopped&&!full&&total<limit){todo.sort((a,b)=>pr(b)-pr(a)||a.depth-b.depth||a.isPage-b.isPage);const job=todo.shift();active++;live.add(job);
    one(job).then(()=>{active--;live.delete(job);next()},fail)}
+  if(!active&&!stopped&&!full&&!todo.length&&total<limit&&!retried&&again.length){retried=true;slow=Math.min(8,slow*2);log(`Trying ${again.length} failed files once more, slower...`);for(const j of again.splice(0)){j.tries=0;cs.failed.delete(j.url);todo.push(j)}next();return}
   if(!active&&(stopped||full||!todo.length||total>=limit))done()};next()});
  $('status').textContent='Fixing links...';
  await saveState();const LOCAL='https://oss-local.invalid/';
@@ -483,11 +493,12 @@ async function crawl(start,limit,st){
  for(let i=0;i<texts.length;i+=6)await Promise.all(texts.slice(i,i+6).map(fix));
  await saveState();
  if(saved.has(start))await write(dir,'START_HERE.html',`<meta http-equiv="refresh" content="0;url=files/${saved.get(start)}">`);
+ if(cs.skip.size)log(`${cs.skip.size} photos, videos or files on other servers were not saved: Maximum privacy is on and no relay is set. Add your relay (Advanced) and send from the bookmark again to get them.`);
  cs.over=true;showPicker();$('status').textContent=saved.has(start)?`${full?'Stopped (device full)':'Done'}: ${count} files, ${(total/1e9).toFixed(3)} GB. ${inBrowser?'':'Open START_HERE.html in your folder.'}`:challenged?'Blocked: this site asks visitors to prove they are human. See the note below.':'Nothing saved. See the messages below.';
 if(challenged)log('Note: this tool cannot pass a human check by itself. On iPad, open the "Site says verify you are human" box above: you pass the check in Safari and a bookmark saves from that tab. (Copying a cf_clearance cookie into the fields above rarely works: it is hidden from scripts and tied to your IP address, which the relay does not share.)')}
 $('pick').onclick=async()=>{if(!window.showDirectoryPicker){$('status').textContent='Use Chrome or Edge on a computer.';return}
  try{dir=await showDirectoryPicker({mode:'readwrite'});$('status').textContent='Folder: '+dir.name}catch{}};
-const KEYS=['relay','url','gb','cookie','ua'],CHK=['archive','clean','bg','nolimit','choose','strict','series'];
+const KEYS=['relay','url','gb','cookie','ua','speed'],CHK=['archive','clean','bg','nolimit','choose','strict','series'];
 const forget=()=>{try{for(const k of[...KEYS,...CHK])localStorage.removeItem(k)}catch{}};
 const save=()=>{if($('private').checked)return;try{for(const k of KEYS)localStorage.setItem(k,$(k).value.trim());for(const k of CHK)localStorage.setItem(k,$(k).checked?'1':'0')}catch{}};
 for(const id of[...KEYS,...CHK])for(const ev of['input','change'])$(id).addEventListener(ev,save);
@@ -522,9 +533,22 @@ if(inBrowser){$('pick').hidden=true;try{if(!localStorage.getItem('gb'))$('gb').v
  if('serviceWorker' in navigator&&window.caches){navigator.serviceWorker.register('sw.js').catch(e=>$('status').textContent='Offline mode failed: '+e.message);
   $('status').textContent='Ready.';caches.delete('saved-site')}
  else{$('go').disabled=true;$('status').textContent='This browser cannot save sites. Open the page in Safari, not in private mode.'}}
-const bm=async(APP,MODE)=>{
+const bm=async(APP)=>{
  const old=document.getElementById('oss-box');if(old)old.remove();
- const O=location.origin,start=location.href.split('#')[0],snap='<!doctype html>\n'+document.documentElement.outerHTML;
+ // Snapshot exactly what is on screen: styles added by scripts, open shadow parts, typed form values, drawings (canvas) and lazy photos.
+ const snapDoc=D=>{const E=D.documentElement,L=[E,...E.querySelectorAll('*')],root=E.cloneNode(true),C=[root,...root.querySelectorAll('*')],rt=sh=>{try{return[...sh.cssRules].map(r=>r.cssText).join('\n')}catch(e){return''}};
+  if(L.length===C.length)for(let i=0;i<L.length;i++){const l=L[i],c=C[i],n=l.nodeName;try{
+   if(n==='STYLE'&&l.sheet){const t=rt(l.sheet),o=c.textContent.trim().length;if(t&&(!o||t.length>o*1.3))c.textContent=t}
+   else if(n==='INPUT'){if(/^(checkbox|radio)$/i.test(l.type)){if(l.checked)c.setAttribute('checked','');else c.removeAttribute('checked')}else if(!/^(password|file|hidden)$/i.test(l.type))c.setAttribute('value',l.value)}
+   else if(n==='TEXTAREA')c.textContent=l.value;
+   else if(n==='OPTION'){if(l.selected)c.setAttribute('selected','');else c.removeAttribute('selected')}
+   else if(n==='IMG'){const cs=l.currentSrc,sv=c.getAttribute('src')||'';if(cs&&/^https?:/.test(cs)&&(!sv||/^data:/.test(sv)))c.setAttribute('src',cs)}
+   else if(n==='CANVAS'&&l.width&&l.height){const im=D.createElement('img');im.src=l.toDataURL();for(const a of['class','style','id'])if(l.hasAttribute(a))im.setAttribute(a,l.getAttribute(a));im.width=l.clientWidth||l.width;im.height=l.clientHeight||l.height;c.replaceWith(im)}
+   if(l.shadowRoot&&!c.querySelector(':scope>template[shadowrootmode]')){const t=D.createElement('template');t.setAttribute('shadowrootmode','open');let h=l.shadowRoot.innerHTML;for(const sh of l.shadowRoot.adoptedStyleSheets||[])h='<style>'+rt(sh)+'</style>'+h;t.innerHTML=h;c.prepend(t)}}catch(e){}}
+  try{const ad=[...(D.adoptedStyleSheets||[])].map(rt).join('\n');if(ad){const st=D.createElement('style');st.textContent=ad;(root.querySelector('head')||root).append(st)}}catch(e){}
+  root.querySelectorAll('#oss-box,#oss-render').forEach(e=>e.remove());
+  return'<!doctype html>\n'+root.outerHTML};
+ const O=location.origin,start=location.href.split('#')[0],snap=snapDoc(document);
  const box=document.createElement('div');box.id='oss-box';
  box.style.cssText='position:fixed;z-index:2147483647;left:8px;right:8px;bottom:8px;background:#132a3a;color:#fff;font:15px/1.4 -apple-system,system-ui,sans-serif;padding:12px;border-radius:10px;box-shadow:0 2px 14px rgba(0,0,0,.5)';
  const msg=document.createElement('div'),btn=document.createElement('button'),fileb=document.createElement('button'),stopb=document.createElement('button');
@@ -540,20 +564,20 @@ const bm=async(APP,MODE)=>{
  const num=(label,v,min,max,step)=>{const l=document.createElement('label'),i=document.createElement('input');i.type='number';i.min=min;i.max=max;i.step=step;i.value=v;i.style.cssText='width:70px;margin-left:6px;font:inherit;padding:6px;border-radius:6px;border:0;color:#000;background:#fff';l.append(label,i);custom.append(l);return i};
  const rpsIn=num('Requests per second',mem.rps||2,0.1,20,0.1),concIn=num('At the same time',mem.conc||3,1,10,1);
  let paused=false,busy=0,spent=0,tick=Date.now(),show=()=>{},until=0,kick=()=>{};pauseb.onclick=()=>{paused=!paused;pauseb.textContent=paused?'Resume':'Pause';show();kick()};
- // What to save: any mix of these. Pages are always read to find things; untick Pages to not keep them.
- const TYPES=[['page','Pages and text'],['photo','Photos'],['video','Videos'],['other','Other files (styles, fonts, documents)']],want={};
- const legacy={all:['page','photo','video','other'],photos:['photo'],videos:['video'],text:['page','other']}[MODE];
- let sel=legacy||String(MODE||'').split(',').filter(x=>TYPES.some(t=>t[0]===x));if(!sel.length)sel=TYPES.map(t=>t[0]);
- const picks=document.createElement('div');picks.style.cssText='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px 16px';
+ // Saves everything: pages, photos, videos and every other file (styles, fonts, icons).
+ const want={page:true,photo:true,video:true,other:true};
+ // Page look: Auto opens pages built by JavaScript in a hidden frame so their real look is saved.
+ const look=document.createElement('select');look.style.cssText='display:block;margin-top:8px;font:inherit;padding:8px;border-radius:8px;background:#fff;color:#000';
+ for(const[v,t]of[['auto','Page look: Automatic (opens JavaScript pages to save their real look)'],['always','Page look: Open every page (best look, slower)'],['fast','Page look: Fast (page code only)']]){const o=document.createElement('option');o.value=v;o.textContent=t;look.append(o)}
  const tickbox=(label,on,fn)=>{const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=on;c.style.cssText='width:auto;margin:0 6px 0 0;vertical-align:middle';c.onchange=()=>fn(c.checked);l.append(c,label);return[l,c]};
- for(const[v,t]of TYPES){want[v]=sel.includes(v);picks.append(tickbox(t,want[v],on=>{want[v]=on;show();kick()})[0])}
  const[nwl,nw]=tickbox("Don't wait when the site says slow down (keep going, retry those files at the end)",false,on=>{if(on){until=0;show();kick()}});nwl.style.cssText='display:block;margin-top:8px';
  skipb.onclick=()=>{until=0;show();kick()};
  const tapb=stopb.cloneNode();tapb.textContent='Tap to pick: Off';let tapOn=false,tapHit=()=>{};
  tapb.onclick=()=>{tapOn=!tapOn;tapb.textContent='Tap to pick: '+(tapOn?'On (tap links, photos, videos)':'Off');tapb.style.background=tapOn?'#e0a100':'#27a59d'};
- // While Tap to pick is on, tapping a link, photo or video on this page downloads it next (even if its type is unticked) instead of opening it.
+ // While Tap to pick is on, tapping a link, photo or video on this page downloads it next instead of opening it.
  document.addEventListener('click',e=>{if(!tapOn||box.contains(e.target))return;const el=e.target.closest&&e.target.closest('a[href],img,video,audio,picture');if(!el)return;e.preventDefault();e.stopPropagation();tapHit(el)},true);
- box.append(msg,picks,spd,custom,nwl,tapb,btn,fileb,skipb,pauseb,stopb);document.body.append(box);
+ look.value=mem.look||'auto';look.onchange=()=>{mem.look=look.value;keep()};
+ box.append(msg,spd,look,custom,nwl,tapb,btn,fileb,skipb,pauseb,stopb);document.body.append(box);
  let stop=false;stopb.onclick=()=>{stop=true;kick()};
  const files=new Map(),enc=new TextEncoder(),dec=new TextDecoder();let bytes=0,pages=0;
  const abs=(v,b)=>{try{v=(v||'').trim();if(!v||/^(#|data:|mailto:|tel:|javascript:|blob:)/i.test(v))return null;const u=new URL(v,b);u.hash='';return/^https?:/.test(u.protocol)?u.href:null}catch(e){return null}};
@@ -577,7 +601,7 @@ const bm=async(APP,MODE)=>{
  const more=()=>hot.length>0||pq.length>0||aq.some(ok);
  show=()=>{const n=files.size,left=hot.length+aq.filter(ok).length+pq.length+busy,w=until-Date.now();skipb.hidden=!(w>0)||paused||!busy&&!more();
   msg.textContent=(w>0&&!paused?'The site asked to slow down. Waiting '+Math.ceil(w/1000)+'s (tap Skip the wait to go on now). ':paused?'Paused. ':'')+(later.length?later.length+' files will be tried again at the end. ':'')+
-   'Downloaded '+n+' of '+(n+left)+' files found ('+(bytes/1e6).toFixed(1)+' MB) in '+clock(spent)+(n>4&&left&&!paused?', about '+clock(spent/n*left)+' left':'')+'. Speed: '+(1000/gap).toFixed(1)+' requests/s, '+limit+' at once.'};
+   'Downloaded '+n+' of '+(n+left)+' files found ('+(bytes/1e6).toFixed(1)+' MB) in '+clock(spent)+(n>4&&left&&!paused?', about '+clock(spent/n*left)+' left':'')+'. Speed: about '+(1000/gap).toFixed(1)+' requests/s (random gaps), '+limit+' at once.'};
  const addA=(u,k)=>{if(!u)return;if(k&&!kinds.has(u))kinds.set(u,k);if(!seen.has(u)){seen.add(u);aq.push(u)}};
  const cssRefs=(s,b)=>{const re=/url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)\3/gi;let m;while((m=re.exec(s)))addA(abs(m[2]||m[4],b))};
  const pagerLinks=(doc,base)=>{const out=new Set(),cur=new URL(base);
@@ -592,10 +616,12 @@ const bm=async(APP,MODE)=>{
  const series=new Set([start]);
  const scan=(text,base,d,from)=>{
   const doc=new DOMParser().parseFromString(text,'text/html'),bs=doc.querySelector('base[href]');if(bs)base=abs(bs.getAttribute('href'),base)||base;
+  {const ts=[...doc.querySelectorAll('template')];for(let i=0;i<ts.length&&i<2000;i++){const c=ts[i].content.cloneNode(true);ts.push(...c.querySelectorAll('template'));(doc.body||doc.documentElement).append(c)}}
+  for(const e of doc.querySelectorAll('use,image,feImage,object[data],embed[src],input[src],track[src],iframe[src]'))for(const at of['href','xlink:href','data','src']){const v=e.getAttribute(at);if(!v||v[0]==='#')continue;const u=abs(v,base);if(!u)continue;if(e.nodeName==='IFRAME'){if(new URL(u).origin===O&&!seen.has(u)){seen.add(u);pq.push([u,d+1])}}else addA(u,/^(use|image|feImage)$/.test(e.nodeName)?'photo':'other')}
   for(const a of doc.querySelectorAll('a[href],area[href]')){const u=abs(a.getAttribute('href'),base);if(!u||seen.has(u))continue;const same=new URL(u).origin===O,f=FILE.test(new URL(u).pathname);if(!same&&!f)continue;seen.add(u);if(f)aq.push(u);else pq.push([u,d+1])}
   for(const e of doc.querySelectorAll('img,source,video,audio'))for(const at of['src','data-src','data-lazy-src','data-original','poster','data-poster'])addA(abs(e.getAttribute(at),base),/poster/.test(at)||e.nodeName==='IMG'||e.closest('picture')?'photo':'video');
   for(const e of doc.querySelectorAll('[srcset],[data-srcset],[data-lazy-srcset]'))for(const at of['srcset','data-srcset','data-lazy-srcset']){const v=e.getAttribute(at);if(v)for(const i of v.split(/,\s+|,(?=https?:|\/)/))addA(abs(i.trim().split(/\s+/)[0],base),'photo')}
-  for(const e of doc.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"]'))addA(abs(e.getAttribute('content'),base),'photo');
+  for(const e of doc.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"],link[rel=manifest],link[rel~=apple-touch-icon]'))if(e.nodeName==='LINK')addA(abs(e.getAttribute('href'),base),'photo');else addA(abs(e.getAttribute('content'),base),'photo');
   for(const e of doc.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"],meta[itemprop=contentUrl]'))addA(abs(e.getAttribute('content'),base),'video');
   {let n=0;for(const m of text.replace(/\\\//g,'/').matchAll(/(?:https?:)?\/\/[^"'\s<>()\\]+?\.(?:mp4|webm|m4v|mov)(?:\?[^"'\s<>()\\]*)?(?=["'\s<>()\\]|$)/gi)){addA(abs(m[0],base),'video');if(++n>=20)break}}
   for(const l of doc.querySelectorAll('link[href]'))if(/stylesheet|icon|preload/i.test(l.rel))addA(abs(l.getAttribute('href'),base),/icon/i.test(l.rel)?'photo':'');
@@ -637,33 +663,48 @@ const bm=async(APP,MODE)=>{
  const take=()=>{if(hot.length)return hot.shift();const order=['photo','video','other'];let best=-1,score=9;
   for(let i=0;i<aq.length&&score;i++){const k=kind(aq[i]);if(!want[k])continue;const s=order.indexOf(k);if(s<score){score=s;best=i}}
   if(pq.length&&(best<0||(flip^=1)))return[...pq.shift(),true];return[aq.splice(best,1)[0],0,false]};
+ // Opens a page of this site in a hidden frame, lets it finish building, scrolls it so lazy photos appear, then snapshots it.
+ const built=t=>{const b=(t.split(/<body[^>]*>/i)[1]||t).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/gi,' ').replace(/\s+/g,' ').trim();return b.length<500||/id=["'](root|__next|app|__nuxt|svelte|q-app)["'][^>]*>\s*<\/div>/i.test(t)};
+ let rq=Promise.resolve();const queueR=f=>{const p=rq.then(f,f);rq=p.catch(()=>{});return p};
+ const render=u=>queueR(()=>new Promise(res=>{const f=document.createElement('iframe');f.id='oss-render';f.setAttribute('aria-hidden','true');f.tabIndex=-1;
+  f.style.cssText='position:fixed;left:0;top:0;width:'+innerWidth+'px;height:'+innerHeight+'px;border:0;opacity:0;pointer-events:none;z-index:-1';
+  let fin=false;const nap=ms=>new Promise(r=>setTimeout(r,ms));
+  const read=()=>{try{const D=f.contentDocument;if(!D||!D.documentElement||D.location.href==='about:blank')return null;return{html:snapDoc(D),url:D.location.href.split('#')[0]}}catch(e){return null}};
+  const end=()=>{if(fin)return;fin=true;clearTimeout(tm);const v=read();f.remove();res(v)},tm=setTimeout(end,25000);
+  f.onload=async()=>{try{const w=f.contentWindow;await nap(1200+Math.random()*800);const H=w.document.documentElement.scrollHeight;for(let y=1;y<=6&&!fin;y++){w.scrollTo(0,H*y/6);await nap(200+Math.random()*250)}w.scrollTo(0,0);await nap(500)}catch(e){}end()};
+  f.src=u;document.body.append(f)}));
+ let xo=0;
  const one=async(u,d,isPage,force)=>{if(!force&&!allowed(u))return;
   try{if(u===start){put(u,'text/html;charset=utf-8',u,enc.encode(snap).buffer);pages++;scan(snap,u,d,u);return}
    const r=await grab(u);good();const t=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase(),final=r.url.split('#')[0],k=typeOf(t);
    if(isPage&&new URL(final).origin!==O)return;
    if(!isPage||k!=='page'){if(!force&&k!=='page'&&k!=='other'&&!want[k])return;const b=await r.arrayBuffer();if(!force&&k==='other'&&!want.other&&t!=='text/css')return;
     if(t==='text/css'){cssRefs(dec.decode(b),final);if(!want.other&&!force)return}put(u,t,final,b);return}
-   const text=await r.text();
+   let text=await r.text();
    if(text.length<30000&&/<title>[^<]*(just a moment|attention required|verify you are human|security check)/i.test(text))return;
-   if(want.page||force){put(u,'text/html;charset=utf-8',final,enc.encode(text).buffer);pages++}scan(text,final,d,u)}
+   if(look.value==='always'||(look.value==='auto'&&built(text))){const v=await render(final);if(v&&new URL(v.url).origin===O&&!/<title>[^<]*(just a moment|attention required|verify you are human)/i.test(v.html))text=v.html}
+   put(u,'text/html;charset=utf-8',final,enc.encode(text).buffer);pages++;scan(text,final,d,u)}
   catch(e){const n=(tries.get(u)||0)+1;tries.set(u,n);const it=[u,d,isPage,force],busyErr=e.message==='429'||e.message==='503';
    if(busyErr&&n<10){slow(e.wait||0);if(nw.checked)later.push(it);else requeue(it);show()}
-   else if(!busyErr&&!/^\d+$/.test(e.message)&&n<3&&new URL(u).origin===O)requeue(it)}};
+   else if(!busyErr&&!/^\d+$/.test(e.message)&&n<3&&new URL(u).origin===O)requeue(it);
+   else if(new URL(u).origin!==O&&n===1)xo++}};
  const timer=setInterval(()=>{const now=Date.now();if(!paused)spent+=now-tick;tick=now;show()},500);
- let wake=0,round=0;await new Promise(done=>{const next=()=>{
+ // Random gap around the chosen speed (40% to 160% of it), plus an occasional short "reading" pause, so requests never tick at a steady rate.
+ const jit=g=>{let x=g*(0.4+Math.random()*1.2);const q=Math.random();if(q<0.06)x+=g*(2+Math.random()*4)+800;else if(q<0.08)x+=2500+Math.random()*6000;return Math.round(x)};
+ let wake=0,round=0,nextAt=0;await new Promise(done=>{const next=()=>{
   clearTimeout(wake);
   if(!stop&&!busy&&!more()&&later.length&&round<3){round++;for(const it of later.splice(0))requeue(it);if(!nw.checked)until=Math.max(until,Date.now()+3000)}
   const m=more();
   if(!busy&&(stop||!m)){done();return}
   if(stop||!m)return;
-  const now=Date.now(),hold=paused?250:Math.max(until-now,lastStart+gap-now);
+  const now=Date.now(),hold=paused?250:Math.max(until-now,nextAt-now);
   if(hold>0){wake=setTimeout(next,Math.min(hold,1000));return}
   if(busy>=limit)return;
-  lastStart=now;starts.push(now);if(starts.length>400)starts.splice(0,200);const it=take();busy++;one(it[0],it[1],it[2],it[3]).then(()=>{busy--;next()});
-  wake=setTimeout(next,gap)};kick=next;next()});
+  lastStart=now;nextAt=now+jit(gap);starts.push(now);if(starts.length>400)starts.splice(0,200);const it=take();busy++;one(it[0],it[1],it[2],it[3]).then(()=>{busy--;next()});
+  wake=setTimeout(next,Math.max(50,nextAt-now))};kick=next;next()});
  kick=()=>{};clearInterval(timer);spent+=paused?0:Date.now()-tick;
- msg.textContent='Ready: '+pages+' pages, '+files.size+' files, '+(bytes/1e6).toFixed(1)+' MB in '+clock(spent)+'.'+(later.length?' '+later.length+' files the site kept refusing were left out.':'');
- stopb.hidden=pauseb.hidden=skipb.hidden=picks.hidden=spd.hidden=custom.hidden=nwl.hidden=tapb.hidden=true;tapOn=false;btn.hidden=fileb.hidden=false;btn.textContent='Send to Offline Site Saver';fileb.textContent='Save as file (works every time)';
+ msg.textContent='Ready: '+pages+' pages, '+files.size+' files, '+(bytes/1e6).toFixed(1)+' MB in '+clock(spent)+'.'+(later.length?' '+later.length+' files the site kept refusing were left out.':'')+(xo?' '+xo+' files on other servers would not open from here; tap Send and the app gets them through your relay.':'');
+ stopb.hidden=pauseb.hidden=skipb.hidden=look.hidden=spd.hidden=custom.hidden=nwl.hidden=tapb.hidden=true;tapOn=false;btn.hidden=fileb.hidden=false;btn.textContent='Send to Offline Site Saver';fileb.textContent='Save as file (works every time)';
  fileb.onclick=async()=>{const list=[...files],head=enc.encode(JSON.stringify({oss:2,start:start,files:list.map(x=>[x[0],x[1].t,x[1].f,x[1].b.size])})),len=new Uint8Array(4);
   new DataView(len.buffer).setUint32(0,head.length);
   const blob=new Blob([len,head,...list.map(x=>x[1].b)],{type:'application/octet-stream'}),name='site-'+location.hostname+'.osspkg',file=new File([blob],name,{type:'application/octet-stream'});
@@ -679,8 +720,8 @@ const bm=async(APP,MODE)=>{
   addEventListener('message',go);
   setTimeout(()=>{if(msg.textContent==='Sending...')msg.textContent='No answer: this site blocks the hand-off. Tap Save as file instead.'},15000)}
 };
-const bmCode=()=>{const app=location.href.split('#')[0].split('?')[0];return 'javascript:'+encodeURIComponent('('+bm.toString()+')('+JSON.stringify(app)+','+JSON.stringify([...document.querySelectorAll('#bmTypes input:checked')].map(c=>c.value).join(','))+')')};
-$('bmText').value=bmCode();$('bmTypes').onchange=()=>$('bmText').value=bmCode();
+const bmCode=()=>{const app=location.href.split('#')[0].split('?')[0];return 'javascript:'+encodeURIComponent('('+bm.toString()+')('+JSON.stringify(app)+')')};
+$('bmText').value=bmCode();
 $('copyBm').onclick=async()=>{const t=bmCode();$('bmText').value=t;try{await navigator.clipboard.writeText(t);$('status').textContent='Copied. Now make the bookmark (see the steps).'}catch{$('bmText').select();$('status').textContent='Could not copy by itself. Touch and hold the code box, choose Select All, then Copy.'}};
 addEventListener('message',e=>{
  if(!window.opener||e.source!==window.opener||!e.data||e.data.oss!==1||!Array.isArray(e.data.files))return;
