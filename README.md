@@ -35,7 +35,13 @@ The app cannot pass the check for you, and a copied cookie rarely works (it is h
 4. Tap the bookmark, wait for Ready, tap Send. The app opens, finishes the save, and the copy appears in the Saved tab.
 If Send does not link up (some sites block the hand-off, and the iPad Home Screen app keeps its data separate from Safari), tap Save as file in the bookmark box, save it to Files, then tap Import package file in the app, in whichever copy you use. That always works.
 
-Speed: the bookmark box has a Speed setting (Gentle, Normal, Fast). Normal is polite by default and follows the site's robots.txt Crawl-delay. If a site says "slow down", it waits as long as the site asks, eases off once, then speeds back up on its own while things go well. If a site keeps blocking you, pick Gentle. After updating the app, copy the bookmark code again and paste it into your bookmark, because the old bookmark still has the old speed rules inside it.
+What to save: tick any mix of Pages and text, Photos, Videos and Other files (styles, fonts, documents), in the app before copying the bookmark code or in the bookmark box while it runs. Pages are always read to find things, but are only kept if Pages is ticked. Photos and videos hosted on other servers are saved too when that server allows it.
+
+Speed: the bookmark box has a Speed setting. Automatic (default) learns how fast each website allows: the first time it is refused it measures its speed, drops below it and never goes above that limit again, and it remembers the limit for that website next time. Gentle, Normal and Fast are fixed presets. "I choose the numbers" lets you set Requests per second and At the same time yourself. It also follows the site's robots.txt Crawl-delay. If a site says "slow down", it waits and shows a Skip the wait button; tick "Don't wait when the site says slow down" to never wait (refused files are tried again at the end). Tap to pick: while the bookmark runs, turn on Tap to pick in its box, then tap any link, photo or video on the page to download it next (even if that type is unticked).
+
+Missing in the offline viewer: open a saved website and tap Missing. Everything not saved yet gets an orange dashed outline. Tap the ones you want (they turn yellow), then tap Download: the app downloads just those (plus what a picked page needs to show), fixes the links, and reopens the site. This uses your normal download settings (relay etc.), so it needs internet.
+
+After updating the app, copy the bookmark code again and paste it into your bookmark.
 No page or size limit (very large sites can still run Safari out of memory). Images hosted on other domains need the relay or stay online-only.
 
 Limits for all three: saved copies are static snapshots (no logins, search, carts or streamed video). It does not solve CAPTCHAs, hide that it is automated, or use proxies.
