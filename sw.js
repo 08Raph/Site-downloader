@@ -1,4 +1,4 @@
-const APP='app-v17';
+const APP='app-v18';
 importScripts('crypto.js');
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(APP).then(c=>c.addAll(['./','./index.html','./crypto.js'])))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('app-')&&k!==APP).map(k=>caches.delete(k)))).then(()=>clients.claim())));
@@ -18,6 +18,6 @@ async function saved(req,url){
  const blob=enc?null:await hit.blob(),size=enc?+hit.headers.get('X-Size'):blob.size,headers={'Cache-Control':'no-store','Content-Type':hit.headers.get('Content-Type'),'Content-Security-Policy':"default-src 'self' data: blob:; style-src 'self' 'unsafe-inline' data:; script-src 'none'",'Referrer-Policy':'no-referrer','Accept-Ranges':'bytes'};
  const m=/bytes=(\d*)-(\d*)/.exec(req.headers.get('range')||'');
  if(!m)return new Response(enc?await openBlob(key,url,hit):blob,{headers});
- const start=m[1]?+m[1]:Math.max(0,size-+m[2]),end=m[1]&&m[2]?Math.min(+m[2],size-1):size-1;
+ const start=m[1]?+m[1]:Math.max(0,size-+m[2]),last=m[1]&&m[2]?Math.min(+m[2],size-1):size-1,end=enc?Math.min(last,start+4*CH-1):last;
  headers['Content-Range']=`bytes ${start}-${end}/${size}`;
  return new Response(enc?await openBlob(key,url,hit,start,end):blob.slice(start,end+1),{status:206,headers})}

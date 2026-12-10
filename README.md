@@ -3,6 +3,9 @@
 One repo, three ways to use it.
 
 ## What's new
+- **Upload videos:** Saved tab > Upload video (mp4, m4v, mov, webm, mp3). They stay on this device, are never sent to GitHub, and are encrypted if you set a password. Play them or use Save to device.
+- **Rename all:** names every item "Name 1", "Name 2"... and hides the web addresses.
+- **Video fixes:** large videos now play with a password on, and video servers that refused downloads get the site's name (paste the new worker.js into Cloudflare).
 - **No more ad-blocker / security warnings or blank pages.** "You're using an ad blocker" and "security" warnings are left out of saved copies (and removed when you open older ones). Pages that hide themselves inside frames, or that are built from script-made parts like YouTube, no longer save as blank pages. If a page refuses the bookmark's hidden frame, its plain version is saved instead. A direct download of a JavaScript-built site now tells you to use the bookmark.
 - **Terms / age / cookie pop-ups no longer trap you.** When a site's "Do you agree?" pop-up blurs the page, the saved copy now leaves out the pop-up, its dark or blurred backdrop and the scroll lock. Sites saved before this update are fixed when you open them, and the viewer has an **Unblock** button if one slips through. Your live tab is not changed.
 - **Random timing (jitter).** Requests never go out at a steady rate: each gap is random (40% to 160% of the chosen speed) with an occasional longer pause. Web app: pick a Speed in the Download tab. The bookmark and the desktop app do the same.

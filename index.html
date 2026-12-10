@@ -22,7 +22,7 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 </style></head><body>
 <h1>Offline Site Saver</h1>
 <p><button id="tabGet" class="tab on">Download</button><button id="tabSaved" class="tab">Saved</button><button id="tabSet" class="tab">Settings</button></p>
-<section id="savedView" hidden><h2>Saved sites</h2><button id="lockNow" class="ghost" hidden>Lock now</button><ul id="list"></ul></section>
+<section id="savedView" hidden><h2>Saved sites</h2><button id="lockNow" class="ghost" hidden>Lock now</button><span id="savedTools"><button id="upBtn">Upload video</button><button id="renameAll" class="ghost">Rename all</button><input type="file" id="upFile" accept="video/*,audio/mpeg,.mp4,.m4v,.mov,.webm,.mp3" multiple hidden></span><p id="upMsg" role="status"></p><ul id="list"></ul></section>
 <section id="getView">
 <p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser (as big as your free space allows), with its scripts turned off. Without a relay, many sites block the download.</p>
 <label>Website<input id="url" placeholder="example.com"></label>
@@ -90,7 +90,7 @@ function page(text,base,fn){
  const b=d.querySelector('base[href]');if(b)base=new URL(b.getAttribute('href'),base).href;
  // Video players often load their video with JavaScript, which is removed offline. Find the video addresses in the page text
  // (also inside scripts and JSON), so they get downloaded, and show them in a simple player at the top of the saved page.
- const vids=new Set(),raw=text.replace(/\\\//g,'/');
+ const vids=new Set(),raw=text.replace(/\\u002f/gi,'/').replace(/\\u0026|&amp;/gi,'&').replace(/\\\//g,'/');
  for(const m of raw.matchAll(/(?:https?:)?\/\/[^"'\s<>()\\]+?\.(?:mp4|webm|m4v|mov)(?:\?[^"'\s<>()\\]*)?(?=["'\s<>()\\]|$)/gi)){vids.add(m[0]);if(vids.size>=20)break}
  for(const e of all('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"],meta[itemprop=contentUrl],meta[name="twitter:player:stream"]'))if(e.getAttribute('content'))vids.add(e.getAttribute('content'));
  const vbox=d.getElementById('oss-videos');if(vbox)for(const u of(vbox.dataset.pending||'').split(' '))if(u)vids.add(u);
@@ -123,9 +123,9 @@ const rw=R=>{const all=s=>R.querySelectorAll(s);all('script').forEach(e=>e.remov
 const pre=new Map();let preOrigin='';
 const fromPre=u=>{const v=pre.get(u);return v?new Response(v.b,{status:200,headers:{'content-type':v.t,'x-final-url':v.f||u}}):null};
 const rules={},cookieHosts=new Set(),CHALLENGE=/just a moment|_cf_chl_opt|orchestrate\/(chl_page|jsch)|cf-turnstile|verify you are human|are you a robot|captcha|attention required|checking your browser|ddos-guard|px-captcha/i,SOFT=/<title>[^<]*(just a moment|attention required|verify you are human|security check|checking your browser)|_cf_chl_opt|orchestrate\/(chl_page|jsch)/i;
-async function get(url){const relay=$('relay').value.trim(),strict=$('strict').checked,opt={signal:ctl.signal,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'};
+async function get(url,ref){const relay=$('relay').value.trim(),strict=$('strict').checked,opt={signal:ctl.signal,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'};
  if(!relay){if(strict)throw new Error('Maximum privacy is on, so this app will not connect without your relay');return fetch(url,opt)}
- let u;try{u=new URL(relay)}catch{throw new Error('the relay address is not a valid web address (it must start with https://)')}u.searchParams.set('url',url);
+ let u;try{u=new URL(relay)}catch{throw new Error('the relay address is not a valid web address (it must start with https://)')}u.searchParams.set('url',url);if(ref&&VIDEO.test(url.split('?')[0].replace(/\/$/,'')))u.searchParams.set('ref',new URL(ref).origin+'/');
  const c=$('cookie').value.trim(),a=$('ua').value.trim();
  if(!strict&&(c||a)&&cookieHosts.has(new URL(url).hostname)){opt.headers={};if(c)opt.headers['X-Cookie']=c;if(a)opt.headers['X-UA']=a}
  let r;try{r=await fetch(u,opt)}catch(e){if(e.name==='AbortError')throw e;
@@ -161,7 +161,7 @@ const sites=async()=>(await window.caches?.keys()||[]).filter(k=>k.startsWith('s
 const AD=/^https?:\/\/([^\/]*\.)?(doubleclick\.net|googlesyndication\.com|googletagmanager\.com|googletagservices\.com|googleadservices\.com|google-analytics\.com|adservice\.google\.[a-z.]+|facebook\.net|hotjar\.com|taboola\.com|outbrain\.com|scorecardresearch\.com|quantserve\.com|quantcast\.com|criteo\.(com|net)|adnxs\.com|amazon-adsystem\.com|pubmatic\.com|rubiconproject\.com|openx\.net|moatads\.com|mixpanel\.com|segment\.(io|com)|clarity\.ms|newrelic\.com|nr-data\.net|sentry\.io|optimizely\.com|adsrvr\.org|casalemedia\.com|smartadserver\.com|bidswitch\.net|teads\.tv|revcontent\.com|mgid\.com|2mdn\.net|serving-sys\.com|adform\.net|addthis\.com|sharethis\.com|onesignal\.com|crazyegg\.com|fullstory\.com|mouseflow\.com|chartbeat\.com|parsely\.com|onetrust\.com|cookielaw\.org|cookiebot\.com|trustarc\.com)([:\/?#]|$)|\/(ads|adserver|adframe|analytics|tracking|beacon)[\/.?]/i;
 const isAd=u=>$('clean').checked&&AD.test(u);
 const PW='oss-pw',pwData=()=>{try{return JSON.parse(localStorage.getItem(PW))}catch{return null}};
-let locked=inBrowser&&!!pwData(),stack=[],fwd=[],wake,aud,away=0;
+let locked=!!pwData(),stack=[],fwd=[],wake,aud,away=0;
 const setState=m=>window.caches?caches.open('oss-state').then(c=>c.put(new URL('state/mode',location.href).href,new Response(m))).catch(()=>{}):0;
 const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))),unb=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const derive=async(p,salt)=>{const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']);return b64(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt,iterations:200000},k,256))};
@@ -238,7 +238,7 @@ function closeViewer(){$('viewer').hidden=true;$('vframe')?.remove();stack=[];fw
 function frameLoaded(f){let w,d,href;try{w=f.contentWindow;href=w.location.href;d=w.document}catch{return}
  if(href==='about:blank')return;
  if(stack.length>1&&href===stack[stack.length-2])fwd.push(stack.pop());else if(href!==stack[stack.length-1]){if(fwd.length&&href===fwd[fwd.length-1])fwd.pop();else fwd=[];stack.push(href)}
- $('vback').disabled=stack.length<2;$('vfwd').disabled=!fwd.length;$('vtitle').textContent=d.title||'';
+ $('vback').disabled=stack.length<2;$('vfwd').disabled=!fwd.length;$('vtitle').textContent=d.title||viewTitle;
  d.querySelectorAll('a[target]').forEach(a=>a.target='_self');
  setTimeout(()=>{try{if(unblock(d,e=>e))toast('Removed a pop-up that was blocking this page.')}catch{}},300);
  if(hlOn)setTimeout(markMissing,0);
@@ -268,25 +268,51 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){away=Date.
 let current,curMeta=null;
 async function showSaved(){
  const list=$('list');list.textContent='';
- if(!inBrowser){list.textContent='On this computer, downloads are in the folder you chose.';return}
+ $('savedTools').hidden=locked||!window.caches;
  if(locked){lockForm(list);return}
  for(const key of (await sites()).reverse()){
   const id=key.slice(6),hit=await readRec(at(id,'meta.json'),id);if(!hit){await caches.delete(key);continue}
   const m=await hit.json(),ready=!!await caches.match(at(id,'START_HERE.html'),{cacheName:key});
   const li=document.createElement('li'),p=document.createElement('p');
   const live=busy&&id===current,left=m.left>0&&!live;
-  p.textContent=`${m.name?m.name+' - ':''}${m.url} (${new Date(m.date).toLocaleDateString()}${live?', downloading now':ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:`, not finished${m.bytes?`, ${(m.bytes/1e6).toFixed(1)} MB so far`:''}`}${left?`, ${m.left} files left`:''})`;li.append(p);
+  p.textContent=`${label(m)} (${new Date(m.date).toLocaleDateString()}${live?', downloading now':ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:`, not finished${m.bytes?`, ${(m.bytes/1e6).toFixed(1)} MB so far`:''}`}${left?`, ${m.left} files left`:''})`;li.append(p);
   const button=(text,run)=>{const b=document.createElement('button');b.textContent=text;b.onclick=run;li.append(b)};
-  if(ready)button('Open',()=>openSite(id,m.name||m.url));
+  if(ready)button(m.upload?'Play':'Open',()=>openSite(id,label(m)));
+  if(ready){const vids=(await(await caches.open(key)).keys()).map(r=>r.url).filter(u=>VIDEO.test(u));
+   vids.forEach((u,i)=>button(m.upload||vids.length<2?'Save to device':`Save video ${i+1}`,()=>saveFile(u,id,(m.name||(m.upload?'video':new URL(m.url).hostname))+(vids.length>1?' '+(i+1):'')+u.slice(u.lastIndexOf('.')))))}
   button('Rename',async()=>{const n=prompt('New name (leave empty to use the web address):',m.name||'');if(n===null)return;
-   const meta=id===current&&curMeta?curMeta:m;meta.name=n.trim().slice(0,100)||undefined;try{await setMeta(id,meta);showSaved()}catch(e){alert('Could not rename: '+e.message)}});
+   const meta=id===current&&curMeta?curMeta:m;meta.name=n.trim().slice(0,100)||undefined;if(!meta.name)delete meta.hideUrl;try{await setMeta(id,meta);showSaved()}catch(e){alert('Could not rename: '+e.message)}});
   if(left)button('Continue',()=>{if(busy){alert('Another download is running. Press Stop first.');return}run(id)});
   else if(!ready&&!live)li.append(Object.assign(document.createElement('p'),{textContent:'This one stopped before anything could be resumed. Delete it and download again.'}));
   button('Delete',async()=>{if(busy&&id===current){alert('Press Stop first.');return}
-   if(!confirm('Delete this saved site? This cannot be undone.\n\n'+(m.name||m.url)))return;
+   if(!confirm('Delete this saved site? This cannot be undone.\n\n'+label(m)))return;
    await caches.delete(key);$('log').textContent='';$('url').value='';if(!busy){$('status').textContent='Deleted.';$('bar').value=0}showSaved()});
   list.append(li)}
- if(!list.children.length)list.textContent='Nothing saved yet.'}
+ if(!list.children.length)list.textContent=inBrowser?'Nothing saved yet.':'No uploads yet. Downloaded sites are in the folder you chose.'}
+const VIDEO=/\.(mp4|webm|mov|m4v|mp3)$/i;
+const label=m=>(m.hideUrl||!m.url)&&m.name?m.name:`${m.name?m.name+' - ':''}${m.url}`;
+async function saveFile(u,id,name){const r=await readRec(u,id);if(!r){toast('Unlock your saved sites first.');return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=name.replace(/[\\/:*?"<>|]/g,'-');document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+$('upBtn').onclick=()=>{if(busy){toast('Wait for the current download or upload to finish.');return}$('upFile').click()};
+$('upFile').onchange=async()=>{const list=[...$('upFile').files];$('upFile').value='';if(!list.length||busy)return;
+ if(locked||(pwData()&&!key)){showSaved();return}
+ const m=$('upMsg');let done=0,bad=[];busy=true;$('go').disabled=true;
+ try{await navigator.storage?.persist?.();
+  for(const f of list){const ext=(f.name.match(VIDEO)?.[1]||({'video/mp4':'mp4','video/quicktime':'mov','video/webm':'webm','audio/mpeg':'mp3'})[f.type]||'').toLowerCase();
+   if(!ext){bad.push(f.name+' (not a supported video)');continue}
+   const id='up'+Date.now().toString(36)+done+bad.length;m.textContent=`Adding ${f.name} ...`;
+   try{const meta={upload:true,url:'',name:f.name.replace(/\.[^.]*$/,'').slice(0,100),date:Date.now(),bytes:f.size};await setMeta(id,meta);
+    const cache=await caches.open('saved-'+id),tag=ext==='mp3'?'audio':'video';
+    await putRec(cache,at(id,'files/video.'+ext),f,ext==='mov'?'video/quicktime':ext==='mp3'?'audio/mpeg':ext==='webm'?'video/webm':'video/mp4');
+    await putRec(cache,at(id,'files/index.html'),new Blob([`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;background:#000;display:flex;align-items:center;min-height:100vh"><${tag} controls playsinline preload="metadata" src="video.${ext}" style="width:100%;max-height:100vh"></${tag}>`]),'text/html;charset=utf-8');
+    await putRec(cache,at(id,'START_HERE.html'),new Blob(['<meta http-equiv="refresh" content="0;url=files/index.html">']),'text/html;charset=utf-8');done++}
+   catch(e){await caches.delete('saved-'+id);bad.push(f.name+(e.name==='QuotaExceededError'?' (not enough space)':' ('+e.message+')'))}}}
+ finally{busy=false;$('go').disabled=false}
+ m.textContent=`Added ${done} file${done===1?'':'s'}.`+(bad.length?' Not added: '+bad.join(', '):'');showSaved()};
+$('renameAll').onclick=async()=>{const base=prompt('Name for ALL items. They become "Name 1", "Name 2"... and the web addresses are hidden.\n\nLeave empty to show the web addresses again.');if(base===null)return;let n=0;
+ try{for(const k of(await sites()).reverse()){const id=k.slice(6),hit=await readRec(at(id,'meta.json'),id);if(!hit)continue;const meta=id===current&&curMeta?curMeta:await hit.json();
+   if(base.trim()){meta.name=`${base.trim().slice(0,90)} ${++n}`;meta.hideUrl=true}else delete meta.hideUrl;await setMeta(id,meta)}}catch(e){alert('Could not rename everything: '+e.message)}
+ showSaved()};
 const tab=v=>{for(const[k,id]of[['get','getView'],['saved','savedView'],['set','setView']])$(id).hidden=k!==v;
  for(const[k,id]of[['get','tabGet'],['saved','tabSaved'],['set','tabSet']])$(id).classList.toggle('on',k===v);
  if(v==='saved'){$('lockNow').hidden=!(!locked&&pwData());showSaved()}if(v==='set'){refreshSet();showUsage()}};
@@ -408,7 +434,7 @@ async function showUsage(){const t=$('useText'),list=$('useList');list.textConte
  if(!e||!e.quota){t.textContent='This browser does not report storage use.';$('useBar').value=0}
  else{t.textContent=`Using ${fmt(e.usage)} of about ${fmt(e.quota)} this app may use (${fmt(Math.max(0,e.quota-e.usage))} free).`;$('useBar').value=e.usage/e.quota}
  if(inBrowser&&!locked&&window.caches){for(const key of(await sites()).reverse()){const id=key.slice(6),hit=await readRec(at(id,'meta.json'),id);if(!hit)continue;
-   const m=await hit.json(),li=document.createElement('li');li.textContent=`${m.name||m.url}: ${busy&&id===current?'downloading now':m.bytes?fmt(m.bytes):'not finished'}`;list.append(li)}}
+   const m=await hit.json(),li=document.createElement('li');li.textContent=`${label(m)}: ${busy&&id===current?'downloading now':m.bytes?fmt(m.bytes):'not finished'}`;list.append(li)}}
  const ps=await navigator.storage?.persisted?.().catch(()=>null);
  $('persistMsg').textContent=ps===true?'Saved sites are protected: the browser will not clear them to free space.':ps===false?'Not protected yet: the browser could clear saved sites if the device gets low on space. On iPad, add this app to your Home Screen and open it from there.':'';
  $('persistBtn').hidden=ps!==false}
@@ -444,7 +470,7 @@ async function crawl(start,limit,st){
  const one=async job=>{const{url,depth}=job;let name,w,mine,held=0;
   try{
    if(!pre.has(url)&&!await allowed(url)){log('Blocked by robots.txt: '+url);return}
-   let r=fromPre(url)||fromPeek(url),viaArchive=false;if(!r){await pace();if(stopped)throw new Error('stopped');r=await get(url)}
+   let r=fromPre(url)||fromPeek(url),viaArchive=false;if(!r){await pace();if(stopped)throw new Error('stopped');r=await get(url,job.ref)}
    if(r.status===429&&++job.tries<5){slow=Math.min(8,slow*1.6);log('Site asked to slow down, waiting and going slower...');pause=Date.now()+5000*job.tries+Math.random()*3000;todo.push(job);return}
    if(!r.ok){let blocked=r.headers.get('cf-mitigated')==='challenge';
     if(!blocked&&[403,429,503].includes(r.status)&&/html/i.test(r.headers.get('content-type')||''))blocked=CHALLENGE.test((await r.text()).slice(0,60000));
@@ -466,7 +492,8 @@ async function crawl(start,limit,st){
    if(isText){const ch=header.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8';let dec;try{dec=new TextDecoder(ch)}catch{dec=new TextDecoder()}
     const text=dec.decode(await new Blob(chunks).arrayBuffer());if(type==='text/html'&&text.length<30000&&SOFT.test(text)){await files.removeEntry(name).catch(()=>{});saved.delete(url);saved.delete(final);total-=got;count--;challenged=true;log('Human verification page skipped: '+url);if(url===start)todo.length=0;return}
     {const t={name,final,type,ch};if(!cs.info.has(name)){texts.push(t);cs.info.set(name,t)}}textBytes+=text.length*2;if(type==='text/html'){htmlSet(url,{text,final});if(url===start){autoPick();const b=(text.split(/<body[^>]*>/i)[1]||'').replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/gi,' ').replace(/\s+/g,' ').trim();if(b.length<300&&!pre.size)log('Note: this website builds its pages with JavaScript (like YouTube), so a direct download can look blank. Use the bookmark instead: it saves the page as Safari shows it.')}}
-    const found=(u,kind)=>{if(isAd(u))return;const isPage=kind==='page'?1:0;if(job.only&&isPage)return;if(pre.size&&!pre.has(u)&&$('strict').checked&&!$('relay').value.trim()){cs.skip.add(u);return}if(pre.size&&new URL(u).origin===preOrigin&&!pre.has(u)&&(isPage||!$('relay').value.trim()))return;if(isPage&&new URL(u).host===host&&!cs.pages.has(u))cs.pages.set(u,1);if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0,fromPrio:!isPage&&pr(job)>0,only:job.only})}};
+    const found=(u,kind)=>{if(isAd(u))return;const isPage=kind==='page'?1:0;if(job.only&&isPage)return;if(pre.size&&!pre.has(u)&&$('strict').checked&&!$('relay').value.trim()){cs.skip.add(u);return}if(pre.size&&new URL(u).origin===preOrigin&&!pre.has(u)&&(isPage||!$('relay').value.trim()))return;if(isPage&&new URL(u).host===host&&!cs.pages.has(u))cs.pages.set(u,1);if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0,fromPrio:!isPage&&pr(job)>0,only:job.only,ref:final})}};
+    if(type==='text/html'&&/\.m3u8|\.mpd["'?]/i.test(text))log('Note: this page streams its video (HLS/DASH). Streamed video cannot be saved: '+url);
     type==='text/css'?css(text,final,found):page(text,final,found);
     // If this is the start page (or one of its numbered pages), treat its 1 2 3 / Next pages as part of it: download them first.
     if(type==='text/html'&&(url===start||job.series)&&$('series').checked&&!job.only)for(const p of pagerLinks(new DOMParser().parseFromString(text,'text/html'),final)){
@@ -532,6 +559,7 @@ $('testRelay').onclick=async()=>{if(!$('relay').value.trim()){$('status').textCo
  try{const r=await get('https://example.com/'),t=await r.text();$('status').textContent=r.ok&&/Example Domain/i.test(t)?'The relay works.':`The relay answered, but with status ${r.status}. Open the relay address with &url=https://example.com in Safari to see what it says.`}
  catch(e){$('status').textContent='Relay test failed: '+e.message}};
 $('stop').onclick=()=>{stopped=true;ctl.abort()};
+if(!inBrowser&&navigator.serviceWorker&&window.caches)navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(inBrowser){$('pick').hidden=true;try{if(!localStorage.getItem('gb'))$('gb').value=0.5}catch{$('gb').value=0.5}
  if('serviceWorker' in navigator&&window.caches){navigator.serviceWorker.register('sw.js').catch(e=>$('status').textContent='Offline mode failed: '+e.message);
   $('status').textContent='Ready.';caches.delete('saved-site')}
