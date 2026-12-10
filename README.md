@@ -41,6 +41,10 @@ Speed: the bookmark box has a Speed setting. Automatic (default) learns how fast
 
 Missing in the offline viewer: open a saved website and tap Missing. Everything not saved yet gets an orange dashed outline. Tap the ones you want (they turn yellow), then tap Download: the app downloads just those (plus what a picked page needs to show), fixes the links, and reopens the site. This uses your normal download settings (relay etc.), so it needs internet.
 
+Videos: many sites load their videos with a JavaScript player, which does not run offline. The app now finds those video addresses in the page, downloads them, and shows them in a simple player at the top of the saved page. Tapping a link (like a video preview) to a page that was not saved now offers Download it, which saves that page and its video and reopens the site. Streamed videos (HLS/.m3u8, blob:) cannot be saved.
+
+Numbered pages: if the page you start from has numbered pages (1 2 3 ... Next), the app and the bookmark treat them as part of it and download the whole series first, following Next to the end. You can turn this off in the settings.
+
 After updating the app, copy the bookmark code again and paste it into your bookmark.
 No page or size limit (very large sites can still run Safari out of memory). Images hosted on other domains need the relay or stay online-only.
 
