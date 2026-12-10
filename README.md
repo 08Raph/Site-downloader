@@ -34,6 +34,9 @@ The app cannot pass the check for you, and a copied cookie rarely works (it is h
 3. Open the protected site in Safari and pass the check.
 4. Tap the bookmark, wait for Ready, tap Send. The app opens, finishes the save, and the copy appears in the Saved tab.
 If Send does not link up (some sites block the hand-off, and the iPad Home Screen app keeps its data separate from Safari), tap Save as file in the bookmark box, save it to Files, then tap Import package file in the app, in whichever copy you use. That always works.
-Up to 100 pages and 300 MB per run. Images hosted on other domains need the relay or stay online-only.
+No page or size limit (very large sites can still run Safari out of memory). Images hosted on other domains need the relay or stay online-only.
 
 Limits for all three: saved copies are static snapshots (no logins, search, carts or streamed video). It does not solve CAPTCHAs, hide that it is automated, or use proxies.
+
+## Password
+Set one in Settings (8+ characters) to encrypt saved sites on the device with AES-256. Upload crypto.js along with index.html and sw.js. A forgotten password cannot be recovered.

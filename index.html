@@ -55,9 +55,9 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <p id="pickCount"></p><ul id="pageList" class="rows"></ul></details>
 </section>
 <section id="setView" hidden><h2>Password</h2>
-<p>Locks the Saved tab and the website viewer on this device. If you forget it, press <b>Forgot password</b> on the lock screen: that deletes every saved website and removes the password. This is a lock, not encryption.</p>
+<p>Locks the Saved tab and the website viewer on this device. If you forget it, press <b>Forgot password</b> on the lock screen: that deletes every saved website and removes the password. Saved websites are encrypted on this device (AES-256), including the ones you already have. Nobody can recover a forgotten password. Your app settings, such as the website and relay address, are not encrypted.</p>
 <label id="oldRow">Current password<input id="pwOld" type="password" autocomplete="current-password"></label>
-<label>New password (at least 4 characters)<input id="pw1" type="password" autocomplete="new-password"></label>
+<label>New password (at least 8 characters)<input id="pw1" type="password" autocomplete="new-password"></label>
 <label>Repeat new password<input id="pw2" type="password" autocomplete="new-password"></label>
 <button id="pwSave">Save password</button><button id="pwRemove" class="ghost">Remove password</button>
 <h2>Storage</h2><p id="useText">Checking...</p><progress id="useBar" value="0" max="1"></progress><ul id="useList"></ul>
@@ -72,6 +72,7 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <div id="pload" hidden></div><p id="phint"></p></div>
 <div id="viewer" hidden><div id="vbar"><button id="vback" aria-label="Back to the previous page" disabled>&#8592;</button><button id="vfwd" aria-label="Forward" disabled>&#8594;</button><span id="vtitle"></span><button id="vclose" aria-label="Close website and return to the app">&#10005;</button></div></div>
 <div id="toast" hidden></div>
+<script src="crypto.js"></script>
 <script>
 const $=id=>document.getElementById(id);let dir,ctl,busy=false,stopped=false;
 const log=t=>{if($('private').checked)t=t.replace(/https?:\/\/\S+/g,'[address hidden]');const l=$('log');l.textContent=(l.textContent+t+'\n').slice(-30000);l.scrollTop=l.scrollHeight};
@@ -131,10 +132,10 @@ async function browserFolder(id){
   removeEntry:async n=>cache.delete(new URL(prefix+n,location.href).href),
   getFileHandle:async n=>({createWritable:async()=>{let parts=[];return{write:async d=>parts.push(d),abort:async()=>{parts=[]},
    close:async()=>{const ext=n.split('.').pop(),type=Object.keys(EXT).find(k=>EXT[k]===ext)||({mov:'video/quicktime',m4v:'video/mp4',avif:'image/avif',pdf:'application/pdf'})[ext]||'application/octet-stream';
-    await cache.put(new URL(prefix+n,location.href).href,new Response(new Blob(parts),{headers:{'Content-Type':type+(ext==='html'||ext==='css'?';charset=utf-8':'')}}));parts=[]}}}})});
+    await putRec(cache,new URL(prefix+n,location.href).href,new Blob(parts),type+(ext==='html'||ext==='css'?';charset=utf-8':''));parts=[]}}}})});
  return make(`saved/${id}/`)}
 const at=(id,file)=>new URL(`saved/${id}/${file}`,location.href).href;
-const setMeta=async(id,m)=>(await caches.open('saved-'+id)).put(at(id,'meta.json'),new Response(JSON.stringify(m)));
+const setMeta=async(id,m)=>putRec(await caches.open('saved-'+id),at(id,'meta.json'),new Blob([JSON.stringify(m)]),'application/json');
 const sites=async()=>(await window.caches?.keys()||[]).filter(k=>k.startsWith('saved-'));
 const AD=/^https?:\/\/([^\/]*\.)?(doubleclick\.net|googlesyndication\.com|googletagmanager\.com|googletagservices\.com|googleadservices\.com|google-analytics\.com|adservice\.google\.[a-z.]+|facebook\.net|hotjar\.com|taboola\.com|outbrain\.com|scorecardresearch\.com|quantserve\.com|quantcast\.com|criteo\.(com|net)|adnxs\.com|amazon-adsystem\.com|pubmatic\.com|rubiconproject\.com|openx\.net|moatads\.com|mixpanel\.com|segment\.(io|com)|clarity\.ms|newrelic\.com|nr-data\.net|sentry\.io|optimizely\.com|adsrvr\.org|casalemedia\.com|smartadserver\.com|bidswitch\.net|teads\.tv|revcontent\.com|mgid\.com|2mdn\.net|serving-sys\.com|adform\.net|addthis\.com|sharethis\.com|onesignal\.com|crazyegg\.com|fullstory\.com|mouseflow\.com|chartbeat\.com|parsely\.com|onetrust\.com|cookielaw\.org|cookiebot\.com|trustarc\.com)([:\/?#]|$)|\/(ads|adserver|adframe|analytics|tracking|beacon)[\/.?]/i;
 const isAd=u=>$('clean').checked&&AD.test(u);
@@ -143,30 +144,53 @@ let locked=inBrowser&&!!pwData(),stack=[],fwd=[],wake,aud,away=0;
 const setState=m=>window.caches?caches.open('oss-state').then(c=>c.put(new URL('state/mode',location.href).href,new Response(m))).catch(()=>{}):0;
 const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))),unb=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const derive=async(p,salt)=>{const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']);return b64(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt,iterations:200000},k,256))};
-const check=async p=>{const d=pwData();try{return !!d&&await derive(p,unb(d.s))===d.h}catch{return false}};
+// The saved files are encrypted with a random key. Only a copy locked by your password is stored.
+let key=null;
+const kek=async(p,salt)=>crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+const wrap=async(p,raw)=>{const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));return{v:2,s:b64(salt),iv:b64(iv),k:b64(await crypto.subtle.encrypt({name:'AES-GCM',iv},await kek(p,salt),raw))}};
+// Gives the file key, 'old' for a correct password from the earlier lock-only version, or null.
+const unwrap=async p=>{const d=pwData();try{if(!d)return null;if(d.v!==2)return await derive(p,unb(d.s))===d.h?'old':null;
+ return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb(d.iv)},await kek(p,unb(d.s)),unb(d.k)))}catch{return null}};
+const check=async p=>!!await unwrap(p);
+const useKey=async raw=>{key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt'])};
+async function readRec(url,id){const hit=await caches.match(url,{cacheName:'saved-'+id});if(!hit)return null;if(!hit.headers.get('X-Enc'))return hit;
+ return key?new Response(await openBlob(key,url,hit),{headers:{'Content-Type':hit.headers.get('Content-Type')}}):null}
+async function putRec(cache,url,blob,type){if(!pwData())return cache.put(url,new Response(blob,{headers:{'Content-Type':type}}));
+ if(!key)throw new Error('Saved sites are locked.');await cache.put(url,await sealRes(key,url,blob,type))}
+// Encrypts (on) or decrypts every saved file. Safe to run again if it was interrupted.
+async function recrypt(on){for(const name of await sites()){const cache=await caches.open(name);for(const req of await cache.keys()){const hit=await cache.match(req);if(!hit||!!hit.headers.get('X-Enc')===on)continue;
+ const type=hit.headers.get('Content-Type')||'application/octet-stream';
+ await cache.put(req.url,on?await sealRes(key,req.url,await hit.blob(),type):new Response(await openBlob(key,req.url,hit),{headers:{'Content-Type':type}}))}}}
+async function unlock(p){let raw=await unwrap(p);if(!raw)return false;
+ if(raw==='old'){raw=crypto.getRandomValues(new Uint8Array(32));localStorage.setItem(PW,JSON.stringify(await wrap(p,raw)))}
+ await useKey(raw);await recrypt(true);return true}
+if(navigator.serviceWorker)navigator.serviceWorker.onmessage=e=>{if(e.data==='oss-key')e.ports[0].postMessage(locked?null:key)};
 const toast=t=>{const e=$('toast');e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,2500)};
 setState(locked?'locked':'open');
-function lockNow(){if(!pwData())return;locked=true;setState('locked');closeViewer();$('lockNow').hidden=true;if(!$('savedView').hidden)showSaved()}
+function lockNow(){if(!pwData())return;if(busy){toast('Press Stop before locking.');return}locked=true;key=null;cs.html.clear();render.clear();peek.clear();$('log').textContent='';setState('locked');closeViewer();$('lockNow').hidden=true;if(!$('savedView').hidden)showSaved()}
 $('lockNow').onclick=lockNow;
 function lockForm(list){
  const p=document.createElement('p'),i=document.createElement('input'),u=document.createElement('button'),f=document.createElement('button'),m=document.createElement('p');
  p.textContent='Your saved websites are locked.';i.type='password';i.placeholder='Password';i.autocomplete='current-password';u.textContent='Unlock';f.textContent='Forgot password';f.className='ghost';
- const go=async()=>{if(await check(i.value)){locked=false;await setState('open');$('lockNow').hidden=false;showSaved()}else{m.textContent='Wrong password.';i.value=''}};
+ const go=async()=>{m.textContent='Unlocking...';try{if(await unlock(i.value)){locked=false;await setState('open');$('lockNow').hidden=false;showSaved();if(pre.size)$('status').textContent='Unlocked. Press Download to finish saving.'}else{m.textContent='Wrong password.';i.value=''}}catch(e){m.textContent='Could not unlock: '+e.message}};
  u.onclick=go;i.onkeydown=e=>{if(e.key==='Enter')go()};
  f.onclick=async()=>{if(busy){alert('Press Stop first.');return}
   if(!confirm('Forgot your password?\n\nThis permanently deletes ALL saved websites on this device and removes the password.'))return;
-  for(const k of await sites())await caches.delete(k);try{localStorage.removeItem(PW)}catch{}locked=false;await setState('open');$('log').textContent='';showSaved()};
+  for(const k of await sites())await caches.delete(k);try{localStorage.removeItem(PW)}catch{}key=null;locked=false;await setState('open');$('log').textContent='';showSaved()};
  list.append(p,i,u,f,m)}
 const refreshSet=()=>{$('oldRow').hidden=$('pwRemove').hidden=!pwData()};
-$('pwSave').onclick=async()=>{const a=$('pw1').value,m=$('pwMsg');
+$('pwSave').onclick=async()=>{const a=$('pw1').value,m=$('pwMsg');if(busy){m.textContent='Press Stop first.';return}
  if(!window.crypto?.subtle){m.textContent='Passwords need a secure (https) page.';return}
- if(pwData()&&!await check($('pwOld').value)){m.textContent='The current password is wrong.';return}
- if(a.length<4||a!==$('pw2').value){m.textContent='Use at least 4 characters and type it the same twice.';return}
- const salt=crypto.getRandomValues(new Uint8Array(16));
- try{localStorage.setItem(PW,JSON.stringify({s:b64(salt),h:await derive(a,salt)}))}catch{m.textContent='Could not save the password in this browser.';return}
- $('pwOld').value=$('pw1').value=$('pw2').value='';m.textContent='Password saved. Your saved websites are locked now.';refreshSet();lockNow()};
-$('pwRemove').onclick=async()=>{if(!await check($('pwOld').value)){$('pwMsg').textContent='The current password is wrong.';return}
- try{localStorage.removeItem(PW)}catch{}locked=false;setState('open');$('pwOld').value='';$('pwMsg').textContent='Password removed.';refreshSet()};
+ let raw=pwData()?await unwrap($('pwOld').value):'old';if(!raw){m.textContent='The current password is wrong.';return}
+ if(a.length<8||a!==$('pw2').value){m.textContent='Use at least 8 characters and type it the same twice.';return}
+ if(raw==='old')raw=crypto.getRandomValues(new Uint8Array(32));
+ m.textContent='Encrypting your saved websites...';
+ try{localStorage.setItem(PW,JSON.stringify(await wrap(a,raw)))}catch{m.textContent='Could not save the password in this browser.';return}
+ try{await useKey(raw);await recrypt(true)}catch(e){m.textContent='Password saved, but not everything is encrypted yet. Unlock again to finish. ('+e.message+')';refreshSet();lockNow();return}
+ $('pwOld').value=$('pw1').value=$('pw2').value='';m.textContent='Password saved. Your saved websites are encrypted and locked.';refreshSet();lockNow()};
+$('pwRemove').onclick=async()=>{if(busy){$('pwMsg').textContent='Press Stop first.';return}
+ const raw=await unwrap($('pwOld').value);if(!raw){$('pwMsg').textContent='The current password is wrong.';return}
+ try{if(raw!=='old'){await useKey(raw);await recrypt(false)}localStorage.removeItem(PW)}catch(e){$('pwMsg').textContent='Could not decrypt everything, so the password is still on. ('+e.message+')';return}key=null;locked=false;setState('open');$('pwOld').value='';$('pwMsg').textContent='Password removed.';refreshSet()};
 function closeViewer(){$('viewer').hidden=true;$('vframe')?.remove();stack=[];fwd=[];document.body.style.overflow=''}
 function frameLoaded(f){let w,d,href;try{w=f.contentWindow;href=w.location.href;d=w.document}catch{return}
  if(href==='about:blank')return;
@@ -175,7 +199,7 @@ function frameLoaded(f){let w,d,href;try{w=f.contentWindow;href=w.location.href;
  d.querySelectorAll('a[target]').forEach(a=>a.target='_self');
  d.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[href]');if(a&&new URL(a.href,href).origin!==location.origin){e.preventDefault();toast('That page was not saved offline.')}},true)}
 async function openSite(id,title){
- const hit=await caches.match(at(id,'START_HERE.html'),{cacheName:'saved-'+id});if(!hit)return;
+ const hit=await readRec(at(id,'START_HERE.html'),id);if(!hit)return;
  const m=/url=([^"'>\s]+)/.exec(await hit.text()),first=m?new URL(m[1],at(id,'START_HERE.html')).href:at(id,'START_HERE.html');
  closeViewer();$('vtitle').textContent=title;$('vback').disabled=true;
  const f=document.createElement('iframe');f.id='vframe';f.title='Saved website';f.onload=()=>frameLoaded(f);f.src=first;
@@ -189,14 +213,14 @@ const SILENCE=(()=>{const n=8000,b=new Uint8Array(44+n).fill(128),v=new DataView
 async function keepAlive(on){try{if(on){wake=await navigator.wakeLock?.request('screen');if(!aud){aud=new Audio(SILENCE);aud.loop=true;aud.volume=.01}await aud.play()}
  else{await wake?.release();wake=null;aud?.pause()}}catch{}}
 const notify=t=>{try{if(window.Notification&&Notification.permission==='granted')navigator.serviceWorker.ready.then(r=>r.showNotification('Offline Site Saver',{body:t}))}catch{}};
-document.addEventListener('visibilitychange',()=>{if(document.hidden){away=Date.now();if(busy)cs.saveState?.()}else{if(pwData()&&!locked&&away&&Date.now()-away>3e5)lockNow();if(busy&&$('bg').checked)keepAlive(true)}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){away=Date.now();if(busy)cs.saveState?.()}else{if(pwData()&&!locked&&!busy&&away&&Date.now()-away>3e5)lockNow();if(busy&&$('bg').checked)keepAlive(true)}});
 let current,curMeta=null;
 async function showSaved(){
  const list=$('list');list.textContent='';
  if(!inBrowser){list.textContent='On this computer, downloads are in the folder you chose.';return}
  if(locked){lockForm(list);return}
  for(const key of (await sites()).reverse()){
-  const id=key.slice(6),hit=await caches.match(at(id,'meta.json'),{cacheName:key});if(!hit){await caches.delete(key);continue}
+  const id=key.slice(6),hit=await readRec(at(id,'meta.json'),id);if(!hit){await caches.delete(key);continue}
   const m=await hit.json(),ready=!!await caches.match(at(id,'START_HERE.html'),{cacheName:key});
   const li=document.createElement('li'),p=document.createElement('p');
   const live=busy&&id===current,left=m.left>0&&!live;
@@ -236,7 +260,7 @@ const fromPeek=u=>{const v=peek.get(u);if(!v)return null;peek.delete(u);return n
 const lru=(m,k,v,max)=>{m.delete(k);m.set(k,v);while(m.size>max)m.delete(m.keys().next().value)};
 const htmlSet=(u,v)=>lru(cs.html,u,v,40);
 async function readText(name){const t=cs.info?.get(name);let b;
- if(inBrowser){const h=await caches.match(at(current,'files/'+name),{cacheName:'saved-'+current});if(!h)return null;b=await h.arrayBuffer()}
+ if(inBrowser){const h=await readRec(at(current,'files/'+name),current);if(!h)return null;b=await h.arrayBuffer()}
  else b=await(await(await(await dir.getDirectoryHandle('files')).getFileHandle(name)).getFile()).arrayBuffer();
  let dec;try{dec=new TextDecoder(t?.ch||'utf-8')}catch{dec=new TextDecoder()}return dec.decode(b)}
 async function getHtml(u){let h=cs.html.get(u);if(h)return h;const name=cs.saved.get(u);if(!name||!name.endsWith('.html'))return null;
@@ -330,7 +354,7 @@ async function showUsage(){const t=$('useText'),list=$('useList');list.textConte
  const e=await navigator.storage?.estimate?.().catch(()=>null);
  if(!e||!e.quota){t.textContent='This browser does not report storage use.';$('useBar').value=0}
  else{t.textContent=`Using ${fmt(e.usage)} of about ${fmt(e.quota)} this app may use (${fmt(Math.max(0,e.quota-e.usage))} free).`;$('useBar').value=e.usage/e.quota}
- if(inBrowser&&!locked&&window.caches){for(const key of(await sites()).reverse()){const id=key.slice(6),hit=await caches.match(at(id,'meta.json'),{cacheName:key});if(!hit)continue;
+ if(inBrowser&&!locked&&window.caches){for(const key of(await sites()).reverse()){const id=key.slice(6),hit=await readRec(at(id,'meta.json'),id);if(!hit)continue;
    const m=await hit.json(),li=document.createElement('li');li.textContent=`${m.url}: ${busy&&id===current?'downloading now':m.bytes?fmt(m.bytes):'not finished'}`;list.append(li)}}
  const ps=await navigator.storage?.persisted?.().catch(()=>null);
  $('persistMsg').textContent=ps===true?'Saved sites are protected: the browser will not clear them to free space.':ps===false?'Not protected yet: the browser could clear saved sites if the device gets low on space. On iPad, add this app to your Home Screen and open it from there.':'';
@@ -401,11 +425,11 @@ $('private').onchange=()=>{const on=$('private').checked;try{localStorage.setIte
 $('erase').onclick=async()=>{if(busy){$('pwMsg').textContent='Press Stop first.';return}
  if(pwData()&&!await check(prompt('Enter your password to erase everything:')||'')){$('pwMsg').textContent='Wrong password.';return}
  if(!confirm('Delete ALL saved sites and app settings?'))return;
- forget();try{localStorage.removeItem('private');localStorage.removeItem(PW)}catch{}locked=false;setState('open');for(const id of['url','relay','cookie','ua'])$(id).value='';$('log').textContent='';$('bar').value=0;dir=undefined;
+ forget();try{localStorage.removeItem('private');localStorage.removeItem(PW)}catch{}key=null;locked=false;setState('open');for(const id of['url','relay','cookie','ua'])$(id).value='';$('log').textContent='';$('bar').value=0;dir=undefined;
  try{for(const k of await sites())await caches.delete(k);showSaved();$('status').textContent='Erased. Files saved to a computer folder are still there.';$('pwMsg').textContent='Erased.';refreshSet()}catch{$('status').textContent='Could not erase the saved site.'}};
 $('go').onclick=()=>run();
-async function run(resumeId){if(busy)return;if($('private').checked)forget();else save();let url=$('url').value.trim();const limit=$('nolimit').checked?Infinity:Number($('gb').value)*1e9;
- let oldMeta=null,st=null;if(resumeId){try{oldMeta=await(await caches.match(at(resumeId,'meta.json'),{cacheName:'saved-'+resumeId})).json();st=await(await caches.match(at(resumeId,'state.json'),{cacheName:'saved-'+resumeId})).json();url=oldMeta.url}catch{$('status').textContent='This download cannot be continued.';return}tab('get')}
+async function run(resumeId){if(busy)return;if(inBrowser&&pwData()&&!key){tab('saved');$('status').textContent='Unlock your saved sites first, then press Download.';return}if($('private').checked)forget();else save();let url=$('url').value.trim();const limit=pre.size||$('nolimit').checked?Infinity:Number($('gb').value)*1e9;
+ let oldMeta=null,st=null;if(resumeId){try{oldMeta=await(await readRec(at(resumeId,'meta.json'),resumeId)).json();st=await(await readRec(at(resumeId,'state.json'),resumeId)).json();url=oldMeta.url}catch{$('status').textContent='This download cannot be continued.';return}tab('get')}
  if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
  try{url=new URL(url).href.split('#')[0];if((!dir&&!inBrowser)||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number (or tick No size limit), and choose a folder.';return}
  if($('strict').checked&&!$('relay').value.trim()){$('status').textContent='Maximum privacy is on: add your relay address (Advanced) so websites never see your IP address, or untick Maximum privacy.';return}
@@ -425,7 +449,7 @@ if(inBrowser){$('pick').hidden=true;try{if(!localStorage.getItem('gb'))$('gb').v
  if('serviceWorker' in navigator&&window.caches){navigator.serviceWorker.register('sw.js').catch(e=>$('status').textContent='Offline mode failed: '+e.message);
   $('status').textContent='Ready.';caches.delete('saved-site')}
  else{$('go').disabled=true;$('status').textContent='This browser cannot save sites. Open the page in Safari, not in private mode.'}}
-const bm=async(APP,MAXB,MAXP)=>{
+const bm=async(APP)=>{
  const old=document.getElementById('oss-box');if(old)old.remove();
  const O=location.origin,start=location.href.split('#')[0],snap='<!doctype html>\n'+document.documentElement.outerHTML;
  const box=document.createElement('div');box.id='oss-box';
@@ -444,7 +468,7 @@ const bm=async(APP,MAXB,MAXP)=>{
    if(on&&v&&(key==='allow'||key==='disallow'))rules.push({ok:key==='allow',n:v.length,re:new RegExp('^'+v.replace(/[.+?^{}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*'))})}}}catch(e){}
  const allowed=u=>{const x=new URL(u),p=x.pathname+x.search,h=rules.filter(r=>r.re.test(p)).sort((a,b)=>b.n-a.n||b.ok-a.ok)[0];return!h||h.ok};
  const grab=async u=>{const r=await fetch(u,{credentials:'include',cache:'no-store'});if(!r.ok)throw new Error(r.status);return r};
- const put=(u,t,f,b)=>{files.set(u,{t:t,f:f,b:b});bytes+=b.byteLength;msg.textContent='Saving... '+pages+' pages, '+files.size+' files, '+(bytes/1e6).toFixed(1)+' MB'};
+ const put=(u,t,f,b)=>{files.set(u,{t:t,f:f,b:new Blob([b])});bytes+=b.byteLength;msg.textContent='Saving... '+pages+' pages, '+files.size+' files, '+(bytes/1e6).toFixed(1)+' MB'};
  const pq=[[start,0]],aq=[],seen=new Set([start]),FILE=/\.(jpe?g|png|gif|webp|avif|svg|ico|mp4|webm|mov|m4v|mp3|wav|ogg|pdf|zip)$/i;
  const addA=u=>{if(u&&new URL(u).origin===O&&!seen.has(u)){seen.add(u);aq.push(u)}};
  const cssRefs=(s,b)=>{const re=/url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)\3/gi;let m;while((m=re.exec(s)))addA(abs(m[2]||m[4],b))};
@@ -456,10 +480,10 @@ const bm=async(APP,MAXB,MAXP)=>{
   for(const l of doc.querySelectorAll('link[href]'))if(/stylesheet|icon|preload/i.test(l.rel))addA(abs(l.getAttribute('href'),base));
   for(const e of doc.querySelectorAll('style'))cssRefs(e.textContent,base);
   for(const e of doc.querySelectorAll('[style]'))cssRefs(e.getAttribute('style'),base)};
- const drain=async()=>{while(aq.length&&!stop&&bytes<MAXB){const u=aq.shift();if(!allowed(u))continue;
+ const drain=async()=>{while(aq.length&&!stop){const u=aq.shift();if(!allowed(u))continue;
   try{const r=await grab(u),t=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase(),b=await r.arrayBuffer();put(u,t,r.url.split('#')[0],b);if(t==='text/css')cssRefs(dec.decode(b),r.url)}catch(e){}
   await wait(80)}};
- while(pq.length&&pages<MAXP&&!stop&&bytes<MAXB){
+ while(pq.length&&!stop){
   pq.sort((a,b)=>a[1]-b[1]);const it=pq.shift(),u=it[0],d=it[1];
   if(!allowed(u))continue;
   try{let text,final=u;
@@ -474,7 +498,7 @@ const bm=async(APP,MAXB,MAXP)=>{
  await drain();
  msg.textContent='Ready: '+pages+' pages, '+files.size+' files, '+(bytes/1e6).toFixed(1)+' MB.';
  stopb.hidden=true;btn.hidden=fileb.hidden=false;btn.textContent='Send to Offline Site Saver';fileb.textContent='Save as file (works every time)';
- fileb.onclick=async()=>{const list=[...files],head=enc.encode(JSON.stringify({oss:2,start:start,files:list.map(x=>[x[0],x[1].t,x[1].f,x[1].b.byteLength])})),len=new Uint8Array(4);
+ fileb.onclick=async()=>{const list=[...files],head=enc.encode(JSON.stringify({oss:2,start:start,files:list.map(x=>[x[0],x[1].t,x[1].f,x[1].b.size])})),len=new Uint8Array(4);
   new DataView(len.buffer).setUint32(0,head.length);
   const blob=new Blob([len,head,...list.map(x=>x[1].b)],{type:'application/octet-stream'}),name='site-'+location.hostname+'.osspkg',file=new File([blob],name,{type:'application/octet-stream'});
   try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Offline Site Saver package'});msg.textContent='Saved. Open Offline Site Saver and tap Import package file.';return}}catch(e){if(e&&e.name==='AbortError')return}
@@ -483,29 +507,29 @@ const bm=async(APP,MAXB,MAXP)=>{
   if(!w){msg.textContent='Pop-up blocked. Allow pop-ups for this site, or tap Save as file.';return}
   msg.textContent='Sending...';
   const go=e=>{if(e.source!==w||e.origin!==T||e.data!=='oss-ready')return;removeEventListener('message',go);
-   const list=[...files],bufs=list.map(x=>x[1].b);
-   w.postMessage({oss:1,start:start,files:list.map(x=>[x[0],x[1].t,x[1].f,x[1].b])},T,bufs);
+   const list=[...files];
+   w.postMessage({oss:1,start:start,files:list.map(x=>[x[0],x[1].t,x[1].f,x[1].b])},T);
    msg.textContent='Sent. Switch to the Offline Site Saver tab to finish.';btn.hidden=true};
   addEventListener('message',go);
   setTimeout(()=>{if(msg.textContent==='Sending...')msg.textContent='No answer: this site blocks the hand-off. Tap Save as file instead.'},15000)}
 };
-const bmCode=()=>{const app=location.href.split('#')[0].split('?')[0];return 'javascript:'+encodeURIComponent('('+bm.toString()+')('+JSON.stringify(app)+','+Math.min(300,Math.max(20,Math.round((Number($('gb').value)||0.3)*1000)))*1e6+',100)')};
-$('bmText').value=bmCode();$('gb').addEventListener('input',()=>$('bmText').value=bmCode());
+const bmCode=()=>{const app=location.href.split('#')[0].split('?')[0];return 'javascript:'+encodeURIComponent('('+bm.toString()+')('+JSON.stringify(app)+')')};
+$('bmText').value=bmCode();
 $('copyBm').onclick=async()=>{const t=bmCode();$('bmText').value=t;try{await navigator.clipboard.writeText(t);$('status').textContent='Copied. Now make the bookmark (see the steps).'}catch{$('bmText').select();$('status').textContent='Could not copy by itself. Touch and hold the code box, choose Select All, then Copy.'}};
 addEventListener('message',e=>{
  if(!window.opener||e.source!==window.opener||!e.data||e.data.oss!==1||!Array.isArray(e.data.files))return;
  let s;try{s=new URL(String(e.data.start)).href.split('#')[0]}catch{return}
  pre.clear();preOrigin=new URL(s).origin;
- for(const f of e.data.files)if(Array.isArray(f)&&typeof f[0]==='string'&&f[3] instanceof ArrayBuffer)pre.set(f[0],{t:String(f[1]),f:String(f[2]),b:f[3]});
+ for(const f of e.data.files)if(Array.isArray(f)&&typeof f[0]==='string'&&f[3] instanceof Blob)pre.set(f[0],{t:String(f[1]),f:String(f[2]),b:f[3]});
  $('url').value=s;tab('get');history.replaceState(null,'',location.pathname+location.search);
  $('status').textContent='Received '+pre.size+' files from the verified tab.';
  if(inBrowser&&!busy)$('go').onclick();else $('status').textContent+=' Choose a folder, then press Download.'});
 $('importPkg').onclick=()=>$('pkgFile').click();
 $('pkgFile').onchange=async()=>{const f=$('pkgFile').files[0];$('pkgFile').value='';if(!f)return;
- try{const buf=await f.arrayBuffer(),hl=new DataView(buf).getUint32(0),head=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,hl)));
+ try{const hl=new DataView(await f.slice(0,4).arrayBuffer()).getUint32(0),head=JSON.parse(await f.slice(4,4+hl).text());
   if(head.oss!==2||!Array.isArray(head.files))throw 0;
   const s=new URL(head.start).href.split('#')[0];let off=4+hl;pre.clear();preOrigin=new URL(s).origin;
-  for(const[u,t,fin,n]of head.files){pre.set(u,{t:String(t),f:String(fin),b:new Uint8Array(buf,off,n)});off+=n}
+  for(const[u,t,fin,n]of head.files){pre.set(u,{t:String(t),f:String(fin),b:f.slice(off,off+n)});off+=n}
   $('url').value=s;tab('get');$('status').textContent='Imported '+pre.size+' files from the package.';
   if(inBrowser&&!busy)$('go').onclick();else $('status').textContent+=' Choose a folder, then press Download.'}
  catch{$('status').textContent='That is not a valid package file.'}};
