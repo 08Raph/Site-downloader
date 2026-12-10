@@ -224,13 +224,15 @@ async function showSaved(){
   const m=await hit.json(),ready=!!await caches.match(at(id,'START_HERE.html'),{cacheName:key});
   const li=document.createElement('li'),p=document.createElement('p');
   const live=busy&&id===current,left=m.left>0&&!live;
-  p.textContent=`${m.url} (${new Date(m.date).toLocaleDateString()}${live?', downloading now':ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:`, not finished${m.bytes?`, ${(m.bytes/1e6).toFixed(1)} MB so far`:''}`}${left?`, ${m.left} files left`:''})`;li.append(p);
+  p.textContent=`${m.name?m.name+' - ':''}${m.url} (${new Date(m.date).toLocaleDateString()}${live?', downloading now':ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:`, not finished${m.bytes?`, ${(m.bytes/1e6).toFixed(1)} MB so far`:''}`}${left?`, ${m.left} files left`:''})`;li.append(p);
   const button=(text,run)=>{const b=document.createElement('button');b.textContent=text;b.onclick=run;li.append(b)};
-  if(ready)button('Open',()=>openSite(id,m.url));
+  if(ready)button('Open',()=>openSite(id,m.name||m.url));
+  button('Rename',async()=>{const n=prompt('New name (leave empty to use the web address):',m.name||'');if(n===null)return;
+   const meta=id===current&&curMeta?curMeta:m;meta.name=n.trim().slice(0,100)||undefined;try{await setMeta(id,meta);showSaved()}catch(e){alert('Could not rename: '+e.message)}});
   if(left)button('Continue',()=>{if(busy){alert('Another download is running. Press Stop first.');return}run(id)});
   else if(!ready&&!live)li.append(Object.assign(document.createElement('p'),{textContent:'This one stopped before anything could be resumed. Delete it and download again.'}));
   button('Delete',async()=>{if(busy&&id===current){alert('Press Stop first.');return}
-   if(!confirm('Delete this saved site? This cannot be undone.\n\n'+m.url))return;
+   if(!confirm('Delete this saved site? This cannot be undone.\n\n'+(m.name||m.url)))return;
    await caches.delete(key);$('log').textContent='';$('url').value='';if(!busy){$('status').textContent='Deleted.';$('bar').value=0}showSaved()});
   list.append(li)}
  if(!list.children.length)list.textContent='Nothing saved yet.'}
@@ -355,7 +357,7 @@ async function showUsage(){const t=$('useText'),list=$('useList');list.textConte
  if(!e||!e.quota){t.textContent='This browser does not report storage use.';$('useBar').value=0}
  else{t.textContent=`Using ${fmt(e.usage)} of about ${fmt(e.quota)} this app may use (${fmt(Math.max(0,e.quota-e.usage))} free).`;$('useBar').value=e.usage/e.quota}
  if(inBrowser&&!locked&&window.caches){for(const key of(await sites()).reverse()){const id=key.slice(6),hit=await readRec(at(id,'meta.json'),id);if(!hit)continue;
-   const m=await hit.json(),li=document.createElement('li');li.textContent=`${m.url}: ${busy&&id===current?'downloading now':m.bytes?fmt(m.bytes):'not finished'}`;list.append(li)}}
+   const m=await hit.json(),li=document.createElement('li');li.textContent=`${m.name||m.url}: ${busy&&id===current?'downloading now':m.bytes?fmt(m.bytes):'not finished'}`;list.append(li)}}
  const ps=await navigator.storage?.persisted?.().catch(()=>null);
  $('persistMsg').textContent=ps===true?'Saved sites are protected: the browser will not clear them to free space.':ps===false?'Not protected yet: the browser could clear saved sites if the device gets low on space. On iPad, add this app to your Home Screen and open it from there.':'';
  $('persistBtn').hidden=ps!==false}
@@ -366,49 +368,60 @@ async function crawl(start,limit,st){
  const files=await dir.getDirectoryHandle('files',{create:true}),saved=new Map(st?.saved||[]),seen=new Set(st?.seen||[start]),texts=st?.texts||[];
  let todo=st?.todo||[{url:start,depth:0,isPage:0,tries:0}],total=st?.total||0,count=st?.count||0,host=st?.host||new URL(start).host,lastState=Date.now(),challenged=false,textBytes=0,full=false,chk=0;pHist=[];pPos=-1;peek.clear();render.clear();cs={todo,seen,saved,host,start,pages:new Map(),failed:new Set(),html:new Map(),auto:false,info:new Map(texts.map(t=>[t.name,t]))};prio.clear();for(const u of st?.prio||[])prio.add(u);
  for(const j of todo)if(j.isPage)cs.pages.set(j.url,1);for(const u of saved.keys())if(saved.get(u).endsWith('.html'))cs.pages.set(u,1);
- const saveState=async()=>{lastState=Date.now();try{await write(dir,'state.json',JSON.stringify({v:1,start,host,total,count,saved:[...saved],seen:[...seen],todo,texts,prio:[...prio]}));
-  if(inBrowser&&curMeta){curMeta.bytes=total;curMeta.left=todo.length;curMeta.files=count;await setMeta(current,curMeta)}}catch{}};cs.saveState=saveState;
+ const live=new Set();let saving=Promise.resolve();const store=async()=>{try{await write(dir,'state.json',JSON.stringify({v:1,start,host,total,count,saved:[...saved],seen:[...seen],todo:[...[...live].filter(j=>!saved.has(j.url)&&!todo.includes(j)),...todo],texts,prio:[...prio]}));
+  if(inBrowser&&curMeta){curMeta.bytes=total;curMeta.left=todo.length;curMeta.files=count;await setMeta(current,curMeta)}}catch{}};
+ const saveState=()=>{lastState=Date.now();return saving=saving.then(store)};cs.saveState=saveState;
  if(st){log(`Continuing: ${count} files already saved, ${todo.length} left in line.`);if(saved.has(start))setTimeout(autoPick,0)}showPicker();cookieHosts.clear();cookieHosts.add(new URL(start).hostname);
- while(todo.length&&!stopped&&total<limit){
-  if(inBrowser&&count>=chk+15){chk=count;const e=await navigator.storage?.estimate?.().catch(()=>null);if(e?.quota){if(limit===Infinity)$('bar').value=e.usage/e.quota;if(e.quota-e.usage<30e6+textBytes){full=true;log('This device is almost out of space, so downloading stopped here. The pages saved so far will still work.');break}}}
-  todo.sort((a,b)=>pr(b)-pr(a)||a.depth-b.depth||a.isPage-b.isPage);const job=todo.shift(),{url,depth}=job;let name,w;
+ // Several downloads at once. Maximum privacy uses fewer, with a random pause before each.
+ const strict=$('strict').checked,many=strict?3:8,writing=new Set();let active=0,pause=0,pend=0,timer=0;
+ const one=async job=>{const{url,depth}=job;let name,w,mine,held=0;
   try{
-   if(!pre.has(url)&&!await allowed(url)){log('Blocked by robots.txt: '+url);continue}
-   let r=fromPre(url)||fromPeek(url),viaArchive=false;if(!r){await new Promise(f=>setTimeout(f,$('strict').checked?300+Math.random()*900:200));r=await get(url)}
-   if(r.status===429&&++job.tries<5){log('Site asked to slow down, waiting...');await new Promise(f=>setTimeout(f,5000*job.tries));todo.push(job);continue}
+   if(!pre.has(url)&&!await allowed(url)){log('Blocked by robots.txt: '+url);return}
+   let r=fromPre(url)||fromPeek(url),viaArchive=false;if(!r){if(strict)await new Promise(f=>setTimeout(f,300+Math.random()*900));r=await get(url)}
+   if(r.status===429&&++job.tries<5){log('Site asked to slow down, waiting...');pause=Date.now()+5000*job.tries;todo.push(job);return}
    if(!r.ok){let blocked=r.headers.get('cf-mitigated')==='challenge';
     if(!blocked&&[403,429,503].includes(r.status)&&/html/i.test(r.headers.get('content-type')||''))blocked=CHALLENGE.test((await r.text()).slice(0,60000));
     else await r.body?.cancel().catch(()=>{});
     if($('archive').checked&&(blocked||[401,403,451,503].includes(r.status))){const ar=await archived(url).catch(()=>null);if(ar){r=ar;viaArchive=true;log('Using Internet Archive copy (older): '+url)}}
-    if(!viaArchive){if(blocked){challenged=true;log('Human verification required: '+url);if(url===start)todo.length=0}else log(`Failed (${r.status}): ${url}`);continue}}
-   const final=(viaArchive?url:(r.headers.get('x-final-url')||r.url)).split('#')[0];if(url===start){host=new URL(final).host;cookieHosts.add(new URL(final).hostname)}else if(job.isPage&&new URL(final).host!==host)continue;
+    if(!viaArchive){if(blocked){challenged=true;log('Human verification required: '+url);if(url===start)todo.length=0}else log(`Failed (${r.status}): ${url}`);return}}
+   const final=(viaArchive?url:(r.headers.get('x-final-url')||r.url)).split('#')[0];if(url===start){host=new URL(final).host;cookieHosts.add(new URL(final).hostname)}else if(job.isPage&&new URL(final).host!==host)return;
    const header=r.headers.get('content-type')||'',type=header.split(';')[0].trim().toLowerCase();
-   if(total+Number(r.headers.get('content-length')||0)>limit){log('Skipped (over limit): '+url);await r.body?.cancel();continue}
+   if(total+Number(r.headers.get('content-length')||0)>limit){log('Skipped (over limit): '+url);await r.body?.cancel();return}
    const old=new URL(final).pathname.match(FILE);name=hash(final)+'.'+(EXT[type]||(old?old[1]:'bin'));
+   if(writing.has(name)||(final!==url&&saved.has(final))){saved.set(url,name);name=null;await r.body?.cancel();return}
+   writing.add(name);mine=name;
    w=await(await files.getFileHandle(name,{create:true})).createWritable();
    let got=0;const chunks=[],isText=type==='text/html'||type==='text/css',reader=r.body.getReader();
-   for(;;){const{done,value}=await reader.read();if(done)break;got+=value.length;
-    if(total+got>limit){await reader.cancel();throw new Error('over limit')}
+   for(;;){const{done,value}=await reader.read();if(done)break;got+=value.length;held=got;
+    pend+=value.length;if(total+pend>limit){await reader.cancel();throw new Error('over limit')}
     await w.write(value);if(isText)chunks.push(value);$('status').textContent=`${((total+got)/1e9).toFixed(3)} GB, ${count} files saved`;if(limit!==Infinity)$('bar').value=(total+got)/limit}
-   await w.close();w=null;total+=got;count++;saved.set(url,name);saved.set(final,name);log(`Saved (${depth} clicks away)${pr(job)?' [your pick]':''}: ${url}`);if(Date.now()-lastState>8000)await saveState();if(job.isPage||url===start)cs.done=(cs.done||0)+1;
+   await w.close();w=null;total+=got;pend-=got;held=0;count++;saved.set(url,name);saved.set(final,name);log(`Saved (${depth} clicks away)${pr(job)?' [your pick]':''}: ${url}`);if(Date.now()-lastState>8000)await saveState();if(job.isPage||url===start)cs.done=(cs.done||0)+1;
    if(isText){const ch=header.match(/charset=["']?([\w-]+)/i)?.[1]||'utf-8';let dec;try{dec=new TextDecoder(ch)}catch{dec=new TextDecoder()}
-    const text=dec.decode(await new Blob(chunks).arrayBuffer());if(type==='text/html'&&text.length<30000&&SOFT.test(text)){await files.removeEntry(name).catch(()=>{});saved.delete(url);saved.delete(final);total-=got;count--;challenged=true;log('Human verification page skipped: '+url);if(url===start)todo.length=0;continue}
+    const text=dec.decode(await new Blob(chunks).arrayBuffer());if(type==='text/html'&&text.length<30000&&SOFT.test(text)){await files.removeEntry(name).catch(()=>{});saved.delete(url);saved.delete(final);total-=got;count--;challenged=true;log('Human verification page skipped: '+url);if(url===start)todo.length=0;return}
     {const t={name,final,type,ch};if(!cs.info.has(name)){texts.push(t);cs.info.set(name,t)}}textBytes+=text.length*2;if(type==='text/html'){htmlSet(url,{text,final});if(url===start)autoPick()}
-    const found=(u,kind)=>{if(isAd(u))return;const isPage=kind==='page'?1:0;if(pre.size&&new URL(u).origin===preOrigin&&!pre.has(u))return;if(isPage&&new URL(u).host===host&&!cs.pages.has(u))cs.pages.set(u,1);if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0,fromPrio:!isPage&&pr(job)>0})}};
+    const found=(u,kind)=>{if(isAd(u))return;const isPage=kind==='page'?1:0;if(pre.size&&!pre.has(u)&&$('strict').checked&&!$('relay').value.trim())return;if(pre.size&&new URL(u).origin===preOrigin&&!pre.has(u))return;if(isPage&&new URL(u).host===host&&!cs.pages.has(u))cs.pages.set(u,1);if(!seen.has(u)&&(!isPage||new URL(u).host===host)){seen.add(u);todo.push({url:u,depth:depth+isPage,isPage,tries:0,fromPrio:!isPage&&pr(job)>0})}};
     type==='text/css'?css(text,final,found):page(text,final,found)}
   }catch(e){
    if(w)await w.abort().catch(()=>{});if(name&&![...saved.values()].includes(name))await files.removeEntry(name).catch(()=>{});
-   if(stopped)break;
-   if(e.name==='QuotaExceededError'){full=true;log('This device is out of space, so downloading stopped here. The pages saved so far will still work.');break}
+   if(stopped){todo.push(job);return}
+   if(e.name==='QuotaExceededError'){full=true;todo.push(job);log('This device is out of space, so downloading stopped here. The pages saved so far will still work.');return}
    if(e.message==='over limit')log('Skipped (over limit): '+url);
    else if(++job.tries<(pr(job)?5:3))todo.push(job);
    else{cs.failed.add(url);log(`Failed: ${url} (${e.name==='TypeError'?'the site blocked browser access, or the connection failed':e.message})`)}}
- }
+  finally{pend-=held;if(mine)writing.delete(mine)}
+  if(inBrowser&&count>=chk+15){chk=count;const e=await navigator.storage?.estimate?.().catch(()=>null);if(e?.quota){if(limit===Infinity)$('bar').value=e.usage/e.quota;if(e.quota-e.usage<30e6+textBytes){full=true;log('This device is almost out of space, so downloading stopped here. The pages saved so far will still work.');}}}
+ };
+ await new Promise((done,fail)=>{const next=()=>{
+  if(!stopped&&!full&&todo.length&&Date.now()<pause){clearTimeout(timer);timer=setTimeout(next,250);return}
+  while(active<many&&todo.length&&!stopped&&!full&&total<limit){todo.sort((a,b)=>pr(b)-pr(a)||a.depth-b.depth||a.isPage-b.isPage);const job=todo.shift();active++;live.add(job);
+   one(job).then(()=>{active--;live.delete(job);next()},fail)}
+  if(!active&&(stopped||full||!todo.length||total>=limit))done()};next()});
  $('status').textContent='Fixing links...';
  await saveState();const LOCAL='https://oss-local.invalid/';
- for(const t of texts){const base=t.fx?LOCAL:t.final,fn=u=>u.startsWith(LOCAL)?u.slice(LOCAL.length):saved.get(u);
-  try{const text=await readText(t.name);if(text==null)continue;await write(files,t.name,t.type==='text/css'?css(text,base,fn):page(text,base,fn));t.fx=1}
-  catch(e){if(e.name!=='QuotaExceededError')throw e;log('Out of space while fixing links: '+t.final)}}
+ const fix=async t=>{const base=t.fx?LOCAL:t.final,fn=u=>u.startsWith(LOCAL)?u.slice(LOCAL.length):saved.get(u);
+  try{const text=await readText(t.name);if(text==null)return;await write(files,t.name,t.type==='text/css'?css(text,base,fn):page(text,base,fn));t.fx=1}
+  catch(e){if(e.name!=='QuotaExceededError')throw e;log('Out of space while fixing links: '+t.final)}};
+ for(let i=0;i<texts.length;i+=6)await Promise.all(texts.slice(i,i+6).map(fix));
  await saveState();
  if(saved.has(start))await write(dir,'START_HERE.html',`<meta http-equiv="refresh" content="0;url=files/${saved.get(start)}">`);
  cs.over=true;showPicker();$('status').textContent=saved.has(start)?`${full?'Stopped (device full)':'Done'}: ${count} files, ${(total/1e9).toFixed(3)} GB. ${inBrowser?'':'Open START_HERE.html in your folder.'}`:challenged?'Blocked: this site asks visitors to prove they are human. See the note below.':'Nothing saved. See the messages below.';
@@ -432,7 +445,7 @@ async function run(resumeId){if(busy)return;if(inBrowser&&pwData()&&!key){tab('s
  let oldMeta=null,st=null;if(resumeId){try{oldMeta=await(await readRec(at(resumeId,'meta.json'),resumeId)).json();st=await(await readRec(at(resumeId,'state.json'),resumeId)).json();url=oldMeta.url}catch{$('status').textContent='This download cannot be continued.';return}tab('get')}
  if(url&&!/^https?:\/\//i.test(url))url='https://'+url;
  try{url=new URL(url).href.split('#')[0];if((!dir&&!inBrowser)||!(limit>0))throw 0}catch{$('status').textContent='Enter a website and a GB number (or tick No size limit), and choose a folder.';return}
- if($('strict').checked&&!$('relay').value.trim()){$('status').textContent='Maximum privacy is on: add your relay address (Advanced) so websites never see your IP address, or untick Maximum privacy.';return}
+ if(!pre.size&&$('strict').checked&&!$('relay').value.trim()){$('status').textContent='Maximum privacy is on: add your relay address (Advanced) so websites never see your IP address, or untick Maximum privacy.';return}
  if(!$('strict').checked&&($('cookie').value.trim()||$('ua').value.trim())&&!$('relay').value.trim()){$('status').textContent='The verification cookie and user agent only work with a relay address.';return}
  busy=true;stopped=false;ctl=new AbortController();if($('bg').checked){keepAlive(true);try{if(window.Notification&&Notification.permission==='default')Notification.requestPermission()}catch{}}$('log').textContent='';$('bar').value=0;$('go').disabled=$('pick').disabled=true;$('stop').disabled=false;
  try{let meta;if(inBrowser){await navigator.storage?.persist?.();current=resumeId||Date.now().toString(36);meta=oldMeta||{url,date:Date.now(),bytes:0};curMeta=meta;dir=await browserFolder(current);await setMeta(current,meta)}
@@ -480,22 +493,23 @@ const bm=async(APP)=>{
   for(const l of doc.querySelectorAll('link[href]'))if(/stylesheet|icon|preload/i.test(l.rel))addA(abs(l.getAttribute('href'),base));
   for(const e of doc.querySelectorAll('style'))cssRefs(e.textContent,base);
   for(const e of doc.querySelectorAll('[style]'))cssRefs(e.getAttribute('style'),base)};
- const drain=async()=>{while(aq.length&&!stop){const u=aq.shift();if(!allowed(u))continue;
-  try{const r=await grab(u),t=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase(),b=await r.arrayBuffer();put(u,t,r.url.split('#')[0],b);if(t==='text/css')cssRefs(dec.decode(b),r.url)}catch(e){}
-  await wait(80)}};
- while(pq.length&&!stop){
-  pq.sort((a,b)=>a[1]-b[1]);const it=pq.shift(),u=it[0],d=it[1];
-  if(!allowed(u))continue;
-  try{let text,final=u;
-   if(u===start)text=snap;else{const r=await grab(u),t=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();final=r.url.split('#')[0];
-    if(new URL(final).origin!==O)continue;
-    if(t!=='text/html'){put(u,t,final,await r.arrayBuffer());continue}
-    text=await r.text();
-    if(text.length<30000&&/<title>[^<]*(just a moment|attention required|verify you are human|security check)/i.test(text))continue}
-   put(u,'text/html;charset=utf-8',final,enc.encode(text).buffer);pages++;scan(text,final,d);
-   await drain();await wait(300)
-  }catch(e){}}
- await drain();
+ // Several downloads at once. If the site says slow down, everyone waits and the number drops.
+ let busy=0,limit=8,until=0;const tries=new Map();
+ const one=async(u,d,isPage)=>{if(!allowed(u))return;
+  try{if(u===start){put(u,'text/html;charset=utf-8',u,enc.encode(snap).buffer);pages++;scan(snap,u,d);return}
+   const r=await grab(u),t=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase(),final=r.url.split('#')[0];
+   if(isPage&&new URL(final).origin!==O)return;
+   if(!isPage||t!=='text/html'){const b=await r.arrayBuffer();put(u,t,final,b);if(t==='text/css')cssRefs(dec.decode(b),final);return}
+   const text=await r.text();
+   if(text.length<30000&&/<title>[^<]*(just a moment|attention required|verify you are human|security check)/i.test(text))return;
+   put(u,'text/html;charset=utf-8',final,enc.encode(text).buffer);pages++;scan(text,final,d)}
+  catch(e){const n=(tries.get(u)||0)+1;tries.set(u,n);
+   if((e.message==='429'||e.message==='503')&&n<5){limit=Math.max(1,limit>>1);until=Date.now()+3000*n;msg.textContent='The site asked to slow down, waiting...';if(isPage)pq.push([u,d]);else aq.push(u)}}};
+ await new Promise(done=>{const next=()=>{
+  if(Date.now()<until&&!stop){setTimeout(next,250);return}
+  while(busy<limit&&!stop&&(aq.length||pq.length)){const asset=aq.length>0,it=asset?[aq.shift(),0]:pq.shift();busy++;
+   one(it[0],it[1],!asset).then(()=>{busy--;next()})}
+  if(!busy&&(stop||!(aq.length||pq.length)))done()};next()});
  msg.textContent='Ready: '+pages+' pages, '+files.size+' files, '+(bytes/1e6).toFixed(1)+' MB.';
  stopb.hidden=true;btn.hidden=fileb.hidden=false;btn.textContent='Send to Offline Site Saver';fileb.textContent='Save as file (works every time)';
  fileb.onclick=async()=>{const list=[...files],head=enc.encode(JSON.stringify({oss:2,start:start,files:list.map(x=>[x[0],x[1].t,x[1].f,x[1].b.size])})),len=new Uint8Array(4);
