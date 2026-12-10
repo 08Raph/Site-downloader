@@ -472,22 +472,23 @@ const bm=async(APP,MODE)=>{
  const msg=document.createElement('div'),btn=document.createElement('button'),fileb=document.createElement('button'),stopb=document.createElement('button');
  for(const b of[btn,fileb,stopb])b.style.cssText='margin:8px 8px 0 0;font:inherit;padding:10px 14px;border:0;border-radius:8px;background:#27a59d;color:#fff';
  stopb.textContent='Stop and use what I have';btn.hidden=fileb.hidden=true;
- const pauseb=stopb.cloneNode(),pick=document.createElement('select');pauseb.textContent='Pause';
+ const pauseb=stopb.cloneNode(),pick=document.createElement('select'),spd=document.createElement('select');pauseb.textContent='Pause';
  pick.style.cssText='display:block;margin-top:8px;font:inherit;padding:8px;border-radius:8px;background:#fff;color:#000';
- for(const[v,t]of[['all','Everything'],['photos','Photos first'],['videos','Videos first'],['text','Text first']])pick.add(new Option(t,v));pick.value=MODE;
+ for(const[v,t]of[['all','Everything'],['photos','Photos first'],['videos','Videos first'],['text','Text first']])pick.add(new Option(t,v));pick.value=MODE;spd.style.cssText=pick.style.cssText;for(const[v,t]of[['gentle','Speed: Gentle (safest)'],['normal','Speed: Normal'],['fast','Speed: Fast (may get blocked)']])spd.add(new Option(t,v));spd.value='normal';
  let paused=false,busy=0,spent=0,tick=Date.now(),note='',show=()=>{};pauseb.onclick=()=>{paused=!paused;pauseb.textContent=paused?'Resume':'Pause';show()};
- box.append(msg,pick,btn,fileb,pauseb,stopb);document.body.append(box);
+ box.append(msg,pick,spd,btn,fileb,pauseb,stopb);document.body.append(box);
  let stop=false;stopb.onclick=()=>{stop=true};
  const files=new Map(),enc=new TextEncoder(),dec=new TextDecoder();let bytes=0,pages=0;
  const wait=ms=>new Promise(f=>setTimeout(f,ms));
  const abs=(v,b)=>{try{v=(v||'').trim();if(!v||/^(#|data:|mailto:|tel:|javascript:|blob:)/i.test(v))return null;const u=new URL(v,b);u.hash='';return/^https?:/.test(u.protocol)?u.href:null}catch(e){return null}};
- const rules=[];
+ const rules=[];let crawl=0;
  try{const r=await fetch(O+'/robots.txt',{credentials:'include'});if(r.ok){let on=false,last=false;
   for(const line of(await r.text()).split('\n')){const[k,...rest]=line.split('#')[0].split(':'),key=k.trim().toLowerCase(),v=rest.join(':').trim();
    if(key==='user-agent'){on=(last&&on)||v==='*';last=true;continue}last=false;
+   if(on&&key==='crawl-delay'&&+v>0)crawl=Math.min(30000,+v*1000);
    if(on&&v&&(key==='allow'||key==='disallow'))rules.push({ok:key==='allow',n:v.length,re:new RegExp('^'+v.replace(/[.+?^{}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*'))})}}}catch(e){}
  const allowed=u=>{const x=new URL(u),p=x.pathname+x.search,h=rules.filter(r=>r.re.test(p)).sort((a,b)=>b.n-a.n||b.ok-a.ok)[0];return!h||h.ok};
- const grab=async u=>{const r=await fetch(u,{credentials:'include',cache:'no-store'});if(!r.ok)throw new Error(r.status);return r};
+ const grab=async u=>{const r=await fetch(u,{credentials:'include',cache:'no-store'});if(!r.ok){const e=new Error(r.status),ra=r.headers.get('retry-after');e.wait=ra?(isNaN(ra)?Math.max(0,Date.parse(ra)-Date.now()):ra*1000):0;throw e}return r};
  const put=(u,t,f,b)=>{files.set(u,{t:t,f:f,b:new Blob([b])});bytes+=b.byteLength;show()};
  const clock=ms=>{const t=Math.round(ms/1000);return(t>=3600?Math.floor(t/3600)+'h ':'')+Math.floor(t/60%60)+'m '+t%60+'s'};
  show=()=>{const n=files.size,left=aq.length+pq.length+busy;
@@ -503,8 +504,17 @@ const bm=async(APP,MODE)=>{
   for(const l of doc.querySelectorAll('link[href]'))if(/stylesheet|icon|preload/i.test(l.rel))addA(abs(l.getAttribute('href'),base));
   for(const e of doc.querySelectorAll('style'))cssRefs(e.textContent,base);
   for(const e of doc.querySelectorAll('[style]'))cssRefs(e.getAttribute('style'),base)};
- // Several downloads at once. If the site says slow down, everyone waits and the number drops.
- let limit=8,until=0;const tries=new Map();
+ // Polite speed: a few downloads at once with a short gap between starts.
+ // If the site says slow down: wait as long as it asks, ease off ONCE per wave (not once per failed file),
+ // then speed back up step by step while things go well, so one warning does not leave it crawling forever.
+ const SPEED={gentle:[2,900],normal:[3,350],fast:[6,120]};
+ let maxL=3,base=350,limit=3,gap=350,until=0,cool=0,calm=0,lastStart=0,warned=0;const tries=new Map();
+ const setSpeed=()=>{[maxL,base]=SPEED[spd.value];base=Math.max(base,crawl);limit=maxL;gap=base;calm=0};
+ spd.onchange=()=>{setSpeed();show()};setSpeed();
+ const slow=w=>{const now=Date.now();calm=0;warned++;
+  if(now>cool){limit=Math.max(1,limit-1);gap=Math.min(8000,gap*2);cool=now+Math.max(w,5000)}
+  until=Math.max(until,now+Math.min(120000,w||Math.min(30000,4000*warned)))};
+ const good=()=>{if(++calm<12)return;calm=0;if(warned)warned--;if(gap>base)gap=Math.max(base,Math.round(gap*0.75));else if(limit<maxL)limit++};
  // Which waiting file to fetch next, according to the chosen priority.
  const kind=u=>{const p=new URL(u).pathname;return/\.(jpe?g|png|gif|webp|avif|svg|ico)$/i.test(p)?'photo':/\.(mp4|webm|mov|m4v)$/i.test(p)?'video':kinds.get(u)||'other'};
  const ORDER={photos:['photo','page','other','video'],videos:['video','page','other','photo'],text:['page','other','photo','video']};
@@ -513,22 +523,30 @@ const bm=async(APP,MODE)=>{
   if(pq.length&&order.indexOf('page')<score)return[...pq.shift(),true];return[aq.splice(best,1)[0],0,false]};
  const one=async(u,d,isPage)=>{if(!allowed(u))return;
   try{if(u===start){put(u,'text/html;charset=utf-8',u,enc.encode(snap).buffer);pages++;scan(snap,u,d);return}
-   const r=await grab(u),t=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase(),final=r.url.split('#')[0];
+   const r=await grab(u);good();const t=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase(),final=r.url.split('#')[0];
    if(isPage&&new URL(final).origin!==O)return;
    if(!isPage||t!=='text/html'){const b=await r.arrayBuffer();put(u,t,final,b);if(t==='text/css')cssRefs(dec.decode(b),final);return}
    const text=await r.text();
    if(text.length<30000&&/<title>[^<]*(just a moment|attention required|verify you are human|security check)/i.test(text))return;
    put(u,'text/html;charset=utf-8',final,enc.encode(text).buffer);pages++;scan(text,final,d)}
   catch(e){const n=(tries.get(u)||0)+1;tries.set(u,n);
-   if((e.message==='429'||e.message==='503')&&n<5){limit=Math.max(1,limit>>1);until=Date.now()+3000*n;note='The site asked to slow down, waiting. ';show();if(isPage)pq.push([u,d]);else aq.push(u)}}};
+   const busyErr=e.message==='429'||e.message==='503';
+   if(busyErr&&n<10){slow(e.wait||0);note='The site asked to slow down. Waiting '+Math.ceil((until-Date.now())/1000)+'s, then going gentler. ';show();if(isPage)pq.push([u,d]);else aq.push(u)}
+   else if(!busyErr&&!/^\d+$/.test(e.message)&&n<3){if(isPage)pq.push([u,d]);else aq.push(u)}}};
  const timer=setInterval(()=>{const now=Date.now();if(!paused)spent+=now-tick;tick=now;show()},500);
  let wake=0;await new Promise(done=>{const next=()=>{
-  if(!stop&&(paused||Date.now()<until)&&(aq.length||pq.length)){clearTimeout(wake);wake=setTimeout(next,250);return}
-  note='';while(busy<limit&&!stop&&(aq.length||pq.length)){const it=take();busy++;one(it[0],it[1],it[2]).then(()=>{busy--;next()})}
-  if(!busy&&(stop||!(aq.length||pq.length)))done()};next()});
+  clearTimeout(wake);const more=aq.length||pq.length;
+  if(!busy&&(stop||!more)){done();return}
+  if(stop||!more)return;
+  const now=Date.now(),hold=paused?250:Math.max(until-now,lastStart+gap-now);
+  if(hold>0){wake=setTimeout(next,Math.min(hold,1000));return}
+  if(busy>=limit)return;
+  if(now>=until)note='';
+  lastStart=now;const it=take();busy++;one(it[0],it[1],it[2]).then(()=>{busy--;next()});
+  wake=setTimeout(next,gap)};next()});
  clearInterval(timer);spent+=paused?0:Date.now()-tick;
  msg.textContent='Ready: '+pages+' pages, '+files.size+' files, '+(bytes/1e6).toFixed(1)+' MB in '+clock(spent)+'.';
- stopb.hidden=pauseb.hidden=pick.hidden=true;btn.hidden=fileb.hidden=false;btn.textContent='Send to Offline Site Saver';fileb.textContent='Save as file (works every time)';
+ stopb.hidden=pauseb.hidden=pick.hidden=spd.hidden=true;btn.hidden=fileb.hidden=false;btn.textContent='Send to Offline Site Saver';fileb.textContent='Save as file (works every time)';
  fileb.onclick=async()=>{const list=[...files],head=enc.encode(JSON.stringify({oss:2,start:start,files:list.map(x=>[x[0],x[1].t,x[1].f,x[1].b.size])})),len=new Uint8Array(4);
   new DataView(len.buffer).setUint32(0,head.length);
   const blob=new Blob([len,head,...list.map(x=>x[1].b)],{type:'application/octet-stream'}),name='site-'+location.hostname+'.osspkg',file=new File([blob],name,{type:'application/octet-stream'});
