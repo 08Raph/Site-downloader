@@ -22,7 +22,7 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 </style></head><body>
 <h1>Offline Site Saver</h1>
 <p><button id="tabGet" class="tab on">Download</button><button id="tabSaved" class="tab">Saved</button><button id="tabSet" class="tab">Settings</button></p>
-<section id="savedView" hidden><h2>Saved sites</h2><button id="lockNow" class="ghost" hidden>Lock now</button><span id="savedTools"><button id="upBtn">Upload video</button><button id="renameAll" class="ghost">Rename all</button><input type="file" id="upFile" accept="video/*,audio/mpeg,.mp4,.m4v,.mov,.webm,.mp3" multiple hidden></span><p id="upMsg" role="status"></p><ul id="list"></ul></section>
+<section id="savedView" hidden><h2>Saved sites</h2><button id="lockNow" class="ghost" hidden>Lock now</button><span id="savedTools"><button id="upBtn">Upload video</button><input type="file" id="upFile" accept="video/*,audio/mpeg,.mp4,.m4v,.mov,.webm,.mp3" multiple hidden></span><p id="upMsg" role="status"></p><ul id="list"></ul></section>
 <section id="getView">
 <p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser (as big as your free space allows), with its scripts turned off. Without a relay, many sites block the download.</p>
 <label>Website<input id="url" placeholder="example.com"></label>
@@ -278,10 +278,12 @@ async function showSaved(){
   p.textContent=`${label(m)} (${new Date(m.date).toLocaleDateString()}${live?', downloading now':ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:`, not finished${m.bytes?`, ${(m.bytes/1e6).toFixed(1)} MB so far`:''}`}${left?`, ${m.left} files left`:''})`;li.append(p);
   const button=(text,run)=>{const b=document.createElement('button');b.textContent=text;b.onclick=run;li.append(b)};
   if(ready)button(m.upload?'Play':'Open',()=>openSite(id,label(m)));
-  if(ready){const vids=(await(await caches.open(key)).keys()).map(r=>r.url).filter(u=>VIDEO.test(u));
-   vids.forEach((u,i)=>button(m.upload||vids.length<2?'Save to device':`Save video ${i+1}`,()=>saveFile(u,id,(m.name||(m.upload?'video':new URL(m.url).hostname))+(vids.length>1?' '+(i+1):'')+u.slice(u.lastIndexOf('.')))))}
-  button('Rename',async()=>{const n=prompt('New name (leave empty to use the web address):',m.name||'');if(n===null)return;
-   const meta=id===current&&curMeta?curMeta:m;meta.name=n.trim().slice(0,100)||undefined;if(!meta.name)delete meta.hideUrl;try{await setMeta(id,meta);showSaved()}catch(e){alert('Could not rename: '+e.message)}});
+  if(ready&&m.upload){const vids=(await(await caches.open(key)).keys()).map(r=>r.url).filter(u=>VIDEO.test(u));
+   vids.forEach(u=>button('Save to device',()=>saveFile(u,id,(m.name||'video')+u.slice(u.lastIndexOf('.')))))}
+  const rename=async hide=>{const n=prompt(m.upload?'New name:':hide?'New name (the website address will be hidden):':'New name (the website address stays next to it):',m.name||'');if(n===null)return;
+   const meta=id===current&&curMeta?curMeta:m;meta.name=n.trim().slice(0,100)||undefined;if(hide&&meta.name)meta.hideUrl=true;else delete meta.hideUrl;try{await setMeta(id,meta);showSaved()}catch(e){alert('Could not rename: '+e.message)}};
+  button('Rename',()=>rename(false));
+  if(!m.upload)button('Rename and hide website',()=>rename(true));
   if(left)button('Continue',()=>{if(busy){alert('Another download is running. Press Stop first.');return}run(id)});
   else if(!ready&&!live)li.append(Object.assign(document.createElement('p'),{textContent:'This one stopped before anything could be resumed. Delete it and download again.'}));
   button('Delete',async()=>{if(busy&&id===current){alert('Press Stop first.');return}
@@ -309,10 +311,6 @@ $('upFile').onchange=async()=>{const list=[...$('upFile').files];$('upFile').val
    catch(e){await caches.delete('saved-'+id);bad.push(f.name+(e.name==='QuotaExceededError'?' (not enough space)':' ('+e.message+')'))}}}
  finally{busy=false;$('go').disabled=false}
  m.textContent=`Added ${done} file${done===1?'':'s'}.`+(bad.length?' Not added: '+bad.join(', '):'');showSaved()};
-$('renameAll').onclick=async()=>{const base=prompt('Name for ALL items. They become "Name 1", "Name 2"... and the web addresses are hidden.\n\nLeave empty to show the web addresses again.');if(base===null)return;let n=0;
- try{for(const k of(await sites()).reverse()){const id=k.slice(6),hit=await readRec(at(id,'meta.json'),id);if(!hit)continue;const meta=id===current&&curMeta?curMeta:await hit.json();
-   if(base.trim()){meta.name=`${base.trim().slice(0,90)} ${++n}`;meta.hideUrl=true}else delete meta.hideUrl;await setMeta(id,meta)}}catch(e){alert('Could not rename everything: '+e.message)}
- showSaved()};
 const tab=v=>{for(const[k,id]of[['get','getView'],['saved','savedView'],['set','setView']])$(id).hidden=k!==v;
  for(const[k,id]of[['get','tabGet'],['saved','tabSaved'],['set','tabSet']])$(id).classList.toggle('on',k===v);
  if(v==='saved'){$('lockNow').hidden=!(!locked&&pwData());showSaved()}if(v==='set'){refreshSet();showUsage()}};
