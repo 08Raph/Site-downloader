@@ -3,7 +3,7 @@
 :root{--bg:#e8eef2;--ink:#132a3a;--box:#fff;--go:#0b6e69;color-scheme:light}
 @media(prefers-color-scheme:dark){:root{--bg:#10202b;--ink:#e3eef4;--box:#182e3d;--go:#27a59d;color-scheme:dark}}
 body{margin:auto;max-width:46rem;padding:1.5rem;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
-label{display:block;margin:.8rem 0}input,select{display:block;width:100%;box-sizing:border-box;padding:.6rem;font:inherit;background:var(--box);color:var(--ink);border:1px solid var(--ink)}
+[hidden]{display:none!important}label{display:block;margin:.8rem 0}input,select{display:block;width:100%;box-sizing:border-box;padding:.6rem;font:inherit;background:var(--box);color:var(--ink);border:1px solid var(--ink)}
 button{min-height:44px;font:inherit;padding:.5rem 1rem;margin:0 .5rem .5rem 0;border:2px solid var(--go);background:var(--go);color:#fff;cursor:pointer}button:disabled{opacity:.4}
 progress{width:100%;height:1.5rem;accent-color:var(--go)}pre{height:18rem;overflow:auto;background:var(--box);padding:.8rem;white-space:pre-wrap;word-break:break-all;font-size:13px}
 button.tab{background:transparent;color:var(--ink);border-color:var(--ink)}button.tab.on{background:var(--go);color:#fff;border-color:var(--go)}
@@ -21,8 +21,9 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 .inline{display:flex;gap:.5rem}.inline input{flex:1}.inline button{margin:0}
 </style></head><body>
 <h1>Offline Site Saver</h1>
-<p><button id="tabGet" class="tab on">Download</button><button id="tabSaved" class="tab">Saved</button><button id="tabSet" class="tab">Settings</button></p>
-<section id="savedView" hidden><h2>Saved sites</h2><button id="lockNow" class="ghost" hidden>Lock now</button><span id="savedTools"><button id="upBtn">Upload video</button><input type="file" id="upFile" accept="video/*,audio/mpeg,.mp4,.m4v,.mov,.webm,.mp3" multiple hidden></span><p id="upMsg" role="status"></p><ul id="list"></ul></section>
+<p><button id="tabGet" class="tab on">Download</button><button id="tabSaved" class="tab">Saved</button><button id="tabVid" class="tab">Videos</button><button id="tabSet" class="tab">Settings</button></p>
+<section id="savedView" hidden><h2>Saved sites</h2><button id="lockNow" class="ghost" hidden>Lock now</button><span id="savedTools"><button id="upBtn">Upload video</button><input type="file" id="upFile" accept="video/*,audio/mpeg,.mp4,.m4v,.mov,.webm,.mp3" multiple hidden></span><p id="upMsg" role="status"></p><progress id="upBar" max="1" hidden></progress><p id="bkSaved" hidden><span></span> <button class="ghost bkNow">Back up now</button></p><select id="dirSaved" aria-label="Folder" hidden></select><ul id="list"></ul></section>
+<section id="vidView" hidden><h2>Videos</h2><input id="vidFind" placeholder="Search videos" aria-label="Search videos"><p id="bkVid" hidden><span></span> <button class="ghost bkNow">Back up now</button></p><select id="dirVid" aria-label="Folder" hidden></select><ul id="vidList"></ul></section>
 <section id="getView">
 <p>Saves a site to a folder on your computer, closest pages first. On a computer, use Chrome or Edge to save to a folder. On iPad, the site is kept inside the browser (as big as your free space allows), with its scripts turned off. Without a relay, many sites block the download.</p>
 <label>Website<input id="url" placeholder="example.com"></label>
@@ -63,6 +64,10 @@ button,input,pre{border-radius:8px}ul{padding:0;list-style:none}li{background:va
 <label>New password (at least 8 characters)<input id="pw1" type="password" autocomplete="new-password"></label>
 <label>Repeat new password<input id="pw2" type="password" autocomplete="new-password"></label>
 <button id="pwSave">Save password</button><button id="pwRemove" class="ghost">Remove password</button>
+<label>Lock when I leave the app<select id="lockAfter"><option value="0">Right away</option><option value="1">After 1 minute</option><option value="5">After 5 minutes</option></select></label>
+<h2>Backup</h2><p>One encrypted file with all your sites and videos. Keep its password: it cannot be recovered. Very large backups may fail on iPad.</p>
+<label>Backup password (at least 8 characters)<input id="bkPw" type="password" autocomplete="off"></label>
+<button id="bkOut">Export backup</button><button id="bkIn" class="ghost">Import backup</button><input type="file" id="bkFile" hidden><p id="bkMsg" role="status"></p>
 <h2>Storage</h2><p id="useText">Checking...</p><progress id="useBar" value="0" max="1"></progress><ul id="useList"></ul>
 <button id="useRefresh" class="ghost">Refresh</button><button id="persistBtn" class="ghost">Protect saved sites from being cleared</button><p id="persistMsg" role="status"></p>
 <h2>Data</h2><button id="erase" class="ghost">Erase app data</button><p id="pwMsg" role="status"></p></section>
@@ -151,9 +156,10 @@ async function browserFolder(id){
  const cache=await caches.open('saved-'+id);
  const make=prefix=>({getDirectoryHandle:async n=>make(prefix+n+'/'),
   removeEntry:async n=>cache.delete(new URL(prefix+n,location.href).href,{ignoreSearch:true}),
-  getFileHandle:async n=>({createWritable:async()=>{let parts=[];return{write:async d=>parts.push(d),abort:async()=>{parts=[]},
-   close:async()=>{const ext=n.split('.').pop(),type=Object.keys(EXT).find(k=>EXT[k]===ext)||({mov:'video/quicktime',m4v:'video/mp4',avif:'image/avif',pdf:'application/pdf'})[ext]||'application/octet-stream';
-    await putRec(cache,new URL(prefix+n,location.href).href,new Blob(parts),type+(ext==='html'||ext==='css'?';charset=utf-8':''));parts=[]}}}})});
+  getFileHandle:async n=>({createWritable:async()=>{let parts=[],held=0,i=0,total=0;const url=new URL(prefix+n,location.href).href,ext=n.split('.').pop(),type=Object.keys(EXT).find(k=>EXT[k]===ext)||({mov:'video/quicktime',m4v:'video/mp4',avif:'image/avif',pdf:'application/pdf'})[ext]||'application/octet-stream',media=/^(video|audio)\//.test(type);
+   const flush=async all=>{let b=new Blob(parts);while(b.size>PIECE||(all&&b.size)){await putOne(cache,url+'?part='+i++,b.slice(0,PIECE),type);b=b.slice(PIECE)}parts=[b];held=b.size};
+   return{write:async d=>{parts.push(d);const s=d.byteLength??d.size??d.length;held+=s;total+=s;if(media&&held>PIECE)await flush()},abort:async()=>{parts=[];if(i)await cache.delete(url,{ignoreSearch:true})},
+   close:async()=>{if(i){await flush(true);await cache.put(url,new Response('',{headers:{'Content-Type':type,'X-Parts':'1','X-Size':String(total)}}))}else await putRec(cache,url,new Blob(parts),type+(ext==='html'||ext==='css'?';charset=utf-8':''));parts=[]}}}})});
  return make(`saved/${id}/`)}
 const at=(id,file)=>new URL(`saved/${id}/${file}`,location.href).href;
 const setMeta=async(id,m)=>putRec(await caches.open('saved-'+id),at(id,'meta.json'),new Blob([JSON.stringify(m)]),'application/json');
@@ -178,8 +184,8 @@ async function readRec(url,id){const hit=await caches.match(url,{cacheName:'save
  if(hit.headers.get('X-Parts')){const c=await caches.open('saved-'+id),p=await c.match(url+'?part=0');if(!p||(p.headers.get('X-Enc')&&!key))return null;return new Response(await pieces(c,key,url,0,+hit.headers.get('X-Size')-1),{headers:{'Content-Type':hit.headers.get('Content-Type')}})}
  if(!hit.headers.get('X-Enc'))return hit;
  return key?new Response(await openBlob(key,url,hit),{headers:{'Content-Type':hit.headers.get('Content-Type')}}):null}
-async function putRec(cache,url,blob,type){if(!/^(video|audio)\//.test(type)||blob.size<=PIECE)return putOne(cache,url,blob,type);
- for(let i=0;i*PIECE<blob.size;i++)await putOne(cache,url+'?part='+i,blob.slice(i*PIECE,(i+1)*PIECE),type);
+async function putRec(cache,url,blob,type,step){if(!/^(video|audio)\//.test(type)||blob.size<=PIECE)return putOne(cache,url,blob,type);
+ for(let i=0;i*PIECE<blob.size;i++){await putOne(cache,url+'?part='+i,blob.slice(i*PIECE,(i+1)*PIECE),type);step?.(Math.min(1,(i+1)*PIECE/blob.size))}
  await cache.put(url,new Response('',{headers:{'Content-Type':type,'X-Parts':'1','X-Size':String(blob.size)}}))}
 // Videos saved by an older version are one big file. Cut them into pieces the first time they are opened.
 async function splitOld(id){const cache=await caches.open('saved-'+id);for(const req of await cache.keys()){if(!VIDEO.test(req.url))continue;const hit=await cache.match(req);if(!hit||hit.headers.get('X-Parts'))continue;
@@ -197,12 +203,12 @@ async function unlock(p){let raw=await unwrap(p);if(!raw)return false;
 if(navigator.serviceWorker)navigator.serviceWorker.onmessage=e=>{if(e.data==='oss-key')e.ports[0].postMessage(locked?null:key)};
 const toast=t=>{const e=$('toast');e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,2500)};
 setState(locked?'locked':'open');
-function lockNow(){if(!pwData())return;if(busy){toast('Press Stop before locking.');return}locked=true;key=null;cs.html.clear();render.clear();peek.clear();$('log').textContent='';setState('locked');closeViewer();$('lockNow').hidden=true;if(!$('savedView').hidden)showSaved()}
+function lockNow(){if(!pwData())return;if(busy){toast('Press Stop before locking.');return}locked=true;key=null;cs.html.clear();render.clear();peek.clear();$('log').textContent='';setState('locked');closeViewer();$('lockNow').hidden=true;if(!$('savedView').hidden)showSaved();if(!$('vidView').hidden)showVideos()}
 $('lockNow').onclick=lockNow;
 function lockForm(list){
  const p=document.createElement('p'),i=document.createElement('input'),u=document.createElement('button'),f=document.createElement('button'),m=document.createElement('p');
  p.textContent='Your saved websites are locked.';i.type='password';i.placeholder='Password';i.autocomplete='current-password';u.textContent='Unlock';f.textContent='Forgot password';f.className='ghost';
- const go=async()=>{m.textContent='Unlocking...';try{if(await unlock(i.value)){locked=false;await setState('open');$('lockNow').hidden=false;showSaved();if(pre.size)$('status').textContent='Unlocked. Press Download to finish saving.'}else{m.textContent='Wrong password.';i.value=''}}catch(e){m.textContent='Could not unlock: '+e.message}};
+ const go=async()=>{m.textContent='Unlocking...';try{if(await unlock(i.value)){locked=false;await setState('open');$('lockNow').hidden=false;showSaved();if(!$('vidView').hidden)showVideos();if(pre.size)$('status').textContent='Unlocked. Press Download to finish saving.'}else{m.textContent='Wrong password.';i.value=''}}catch(e){m.textContent='Could not unlock: '+e.message}};
  u.onclick=go;i.onkeydown=e=>{if(e.key==='Enter')go()};
  f.onclick=async()=>{if(busy){alert('Press Stop first.');return}
   if(!confirm('Forgot your password?\n\nThis permanently deletes ALL saved websites on this device and removes the password.'))return;
@@ -249,7 +255,7 @@ function frameLoaded(f){let w,d,href;try{w=f.contentWindow;href=w.location.href;
  if(stack.length>1&&href===stack[stack.length-2])fwd.push(stack.pop());else if(href!==stack[stack.length-1]){if(fwd.length&&href===fwd[fwd.length-1])fwd.pop();else fwd=[];stack.push(href)}
  $('vback').disabled=stack.length<2;$('vfwd').disabled=!fwd.length;$('vtitle').textContent=d.title||viewTitle;
  d.querySelectorAll('a[target]').forEach(a=>a.target='_self');
- d.querySelectorAll('video').forEach((v,i)=>{if(i>1){v.preload='none';v.autoplay=false}});
+ d.querySelectorAll('video').forEach((v,i)=>{if(i>1){v.preload='none';v.autoplay=false}resume(v)});
  setTimeout(()=>{try{if(d.getElementsByTagName('*').length<2500&&unblock(d,e=>e))toast('Removed a pop-up that was blocking this page.')}catch{}},300);
  if(hlOn)setTimeout(markMissing,0);
  d.addEventListener('click',e=>{if(hlOn&&hlTap(e,d,href))return;const a=e.target.closest&&e.target.closest('a[href]');if(a&&new URL(a.href,href).origin!==location.origin){e.preventDefault();
@@ -259,9 +265,9 @@ function frameLoaded(f){let w,d,href;try{w=f.contentWindow;href=w.location.href;
    extraJobs=[{url:u,depth:1,isPage:page?1:0,tries:0,fromPrio:true,only:1}];reopen={id:viewId,title:viewTitle};closeViewer();run(viewId)})}},true)}
 function askToast(t,label,act){const e=$('toast');e.textContent=t+' ';const b=document.createElement('button');b.textContent=label;b.style.cssText='margin:0 0 0 .6rem;min-width:0;padding:.3rem .7rem;font-size:1rem';
  b.onclick=()=>{e.hidden=true;act()};e.append(b);e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,7000)}
-async function openSite(id,title){
- const hit=await readRec(at(id,'START_HERE.html'),id);if(!hit)return;
- const m=/url=([^"'>\s]+)/.exec(await hit.text()),first=m?new URL(m[1],at(id,'START_HERE.html')).href:at(id,'START_HERE.html');
+async function openSite(id,title,src){
+ let first=src;if(!first){const hit=await readRec(at(id,'START_HERE.html'),id);if(!hit)return;
+ const m=/url=([^"'>\s]+)/.exec(await hit.text());first=m?new URL(m[1],at(id,'START_HERE.html')).href:at(id,'START_HERE.html')}
  try{await splitOld(id)}catch(e){toast('Could not prepare a video: '+e.message)}
  closeViewer();viewId=id;viewTitle=title;viewHost='';try{const mh=await readRec(at(id,'meta.json'),id);if(mh)viewHost=new URL((await mh.json()).url).host}catch{}$('vtitle').textContent=title;$('vback').disabled=true;
  const f=document.createElement('iframe');f.id='vframe';f.title='Saved website';f.onload=()=>frameLoaded(f);f.src=first;
@@ -275,18 +281,19 @@ const SILENCE=(()=>{const n=8000,b=new Uint8Array(44+n).fill(128),v=new DataView
 async function keepAlive(on){try{if(on){wake=await navigator.wakeLock?.request('screen');if(!aud){aud=new Audio(SILENCE);aud.loop=true;aud.volume=.01}await aud.play()}
  else{await wake?.release();wake=null;aud?.pause()}}catch{}}
 const notify=t=>{try{if(window.Notification&&Notification.permission==='granted')navigator.serviceWorker.ready.then(r=>r.showNotification('Offline Site Saver',{body:t}))}catch{}};
-document.addEventListener('visibilitychange',()=>{if(document.hidden){away=Date.now();if(busy)cs.saveState?.()}else{if(pwData()&&!locked&&!busy&&away&&Date.now()-away>3e5)lockNow();if(busy&&$('bg').checked)keepAlive(true)}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){away=Date.now();if(busy)cs.saveState?.();else if($('lockAfter').value==='0')lockNow()}else{if(pwData()&&!locked&&!busy&&away&&Date.now()-away>$('lockAfter').value*6e4)lockNow();if(busy&&$('bg').checked)keepAlive(true)}});
 let current,curMeta=null;
 async function showSaved(){
  const list=$('list');list.textContent='';
  $('savedTools').hidden=locked||!window.caches;
+ await overview();list.textContent='';
  if(locked){lockForm(list);return}
  for(const key of (await sites()).reverse()){
   const id=key.slice(6),hit=await readRec(at(id,'meta.json'),id);if(!hit){await caches.delete(key);continue}
-  const m=await hit.json(),ready=!!await caches.match(at(id,'START_HERE.html'),{cacheName:key});
+  const m=await hit.json(),ready=!!await caches.match(at(id,'START_HERE.html'),{cacheName:key});if(folder&&m.folder!==folder)continue;
   const li=document.createElement('li'),p=document.createElement('p');
   const live=busy&&id===current,left=m.left>0&&!live;
-  p.textContent=`${label(m)} (${new Date(m.date).toLocaleDateString()}${live?', downloading now':ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:`, not finished${m.bytes?`, ${(m.bytes/1e6).toFixed(1)} MB so far`:''}`}${left?`, ${m.left} files left`:''})`;li.append(p);
+  p.textContent=`${m.folder?'['+m.folder+'] ':''}${label(m)} (${new Date(m.date).toLocaleDateString()}${live?', downloading now':ready?`, ${(m.bytes/1e6).toFixed(1)} MB`:`, not finished${m.bytes?`, ${(m.bytes/1e6).toFixed(1)} MB so far`:''}`}${left?`, ${m.left} files left`:''})`;li.append(p);
   const button=(text,run)=>{const b=document.createElement('button');b.textContent=text;b.onclick=run;li.append(b)};
   if(ready)button(m.upload?'Play':'Open',()=>openSite(id,label(m)));
   if(ready&&m.upload){const vids=(await(await caches.open(key)).keys()).map(r=>r.url).filter(u=>VIDEO.test(u));
@@ -295,6 +302,8 @@ async function showSaved(){
    const meta=id===current&&curMeta?curMeta:m;meta.name=n.trim().slice(0,100)||undefined;if(hide&&meta.name)meta.hideUrl=true;else delete meta.hideUrl;try{await setMeta(id,meta);showSaved()}catch(e){alert('Could not rename: '+e.message)}};
   button('Rename',()=>rename(false));
   if(!m.upload)button('Rename and hide website',()=>rename(true));
+  button('Folder',async()=>{const n=prompt('Folder name (leave empty to take it out of its folder):',m.folder||folder);if(n===null)return;
+   const meta=id===current&&curMeta?curMeta:m;meta.folder=n.trim().slice(0,40)||undefined;try{await setMeta(id,meta);showSaved()}catch(e){alert('Could not move it: '+e.message)}});
   if(left)button('Continue',()=>{if(busy){alert('Another download is running. Press Stop first.');return}run(id)});
   else if(!ready&&!live)li.append(Object.assign(document.createElement('p'),{textContent:'This one stopped before anything could be resumed. Delete it and download again.'}));
   button('Delete',async()=>{if(busy&&id===current){alert('Press Stop first.');return}
@@ -313,19 +322,68 @@ $('upFile').onchange=async()=>{const list=[...$('upFile').files];$('upFile').val
  try{await navigator.storage?.persist?.();
   for(const f of list){const ext=(f.name.match(VIDEO)?.[1]||({'video/mp4':'mp4','video/quicktime':'mov','video/webm':'webm','audio/mpeg':'mp3'})[f.type]||'').toLowerCase();
    if(!ext){bad.push(f.name+' (not a supported video)');continue}
-   const id='up'+Date.now().toString(36)+done+bad.length;m.textContent=`Adding ${f.name} ...`;
+   const id='up'+Date.now().toString(36)+done+bad.length;const e=await navigator.storage?.estimate?.().catch(()=>null),free=e?.quota?`, ${fmt(e.quota-e.usage)} free`:'',step=x=>{$('upBar').hidden=false;$('upBar').value=x;m.textContent=`Adding ${f.name}: ${Math.round(x*100)}%${free}`};step(0);
    try{const meta={upload:true,url:'',name:f.name.replace(/\.[^.]*$/,'').slice(0,100),date:Date.now(),bytes:f.size};await setMeta(id,meta);
     const cache=await caches.open('saved-'+id),tag=ext==='mp3'?'audio':'video';
-    await putRec(cache,at(id,'files/video.'+ext),f,ext==='mov'?'video/quicktime':ext==='mp3'?'audio/mpeg':ext==='webm'?'video/webm':'video/mp4');
+    await putRec(cache,at(id,'files/video.'+ext),f,ext==='mov'?'video/quicktime':ext==='mp3'?'audio/mpeg':ext==='webm'?'video/webm':'video/mp4',step);
     await putRec(cache,at(id,'files/index.html'),new Blob([`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;background:#000;display:flex;align-items:center;min-height:100vh"><${tag} controls playsinline preload="metadata" src="video.${ext}" style="width:100%;max-height:100vh"></${tag}>`]),'text/html;charset=utf-8');
     await putRec(cache,at(id,'START_HERE.html'),new Blob(['<meta http-equiv="refresh" content="0;url=files/index.html">']),'text/html;charset=utf-8');done++}
    catch(e){await caches.delete('saved-'+id);bad.push(f.name+(e.name==='QuotaExceededError'?' (not enough space)':' ('+e.message+')'))}}}
- finally{busy=false;$('go').disabled=false}
+ finally{busy=false;$('go').disabled=false;$('upBar').hidden=true}
  m.textContent=`Added ${done} file${done===1?'':'s'}.`+(bad.length?' Not added: '+bad.join(', '):'');showSaved()};
-const tab=v=>{for(const[k,id]of[['get','getView'],['saved','savedView'],['set','setView']])$(id).hidden=k!==v;
- for(const[k,id]of[['get','tabGet'],['saved','tabSaved'],['set','tabSet']])$(id).classList.toggle('on',k===v);
- if(v==='saved'){$('lockNow').hidden=!(!locked&&pwData());showSaved()}if(v==='set'){refreshSet();showUsage()}};
-$('tabGet').onclick=()=>tab('get');$('tabSaved').onclick=()=>tab('saved');$('tabSet').onclick=()=>tab('set');
+let vidSeq=0;
+async function showVideos(){const seq=++vidSeq,ul=$('vidList'),q=$('vidFind').value.trim().toLowerCase();ul.textContent='';$('vidFind').hidden=locked;await overview();if(seq!==vidSeq)return;ul.textContent='';if(locked){lockForm(ul);return}
+ const see=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){e.target.src=e.target.dataset.src;see.unobserve(e.target)}});
+ for(const k of(await sites()).reverse()){const id=k.slice(6),mh=await readRec(at(id,'meta.json'),id);if(!mh)continue;const m=await mh.json();if(folder&&m.folder!==folder)continue;const urls=(await(await caches.open(k)).keys()).map(r=>r.url).filter(u=>VIDEO.test(u));if(seq!==vidSeq)return;
+  urls.forEach((u,i)=>{const t=label(m)+(urls.length>1?' '+(i+1):'');if(q&&!t.toLowerCase().includes(q))return;const li=document.createElement('li');li.style.cssText='display:flex;gap:.7rem;align-items:center;cursor:pointer';
+   if(!/mp3$/i.test(u)){const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='metadata';v.dataset.src=u+'#t=1';v.style.cssText='width:7rem;height:4rem;object-fit:cover;background:#000;flex:none';li.append(v);see.observe(v)}
+   li.append(Object.assign(document.createElement('span'),{textContent:t}));li.onclick=async()=>{try{await splitOld(id)}catch{}openSite(id,t,u)};ul.append(li)})}
+ if(seq===vidSeq&&!ul.children.length)ul.textContent=q?'No match.':'No videos yet.'}
+$('vidFind').oninput=showVideos;
+// Resume: remember where each video stopped (stored under a scrambled name, never in Private mode).
+const POS='oss-pos',positions=()=>{try{return JSON.parse(localStorage.getItem(POS))||{}}catch{return{}}};
+function resume(v){if($('private').checked)return;let last=0;const k=()=>hash((v.currentSrc||v.src).split(/[?#]/)[0]);
+ const back=()=>{const t=positions()[k()];if(t>2&&t<v.duration-5)v.currentTime=t};if(v.readyState)back();else v.addEventListener('loadedmetadata',back,{once:true});
+ const keep=()=>{const p=positions();p[k()]=Math.floor(v.currentTime);try{localStorage.setItem(POS,JSON.stringify(p))}catch{}};
+ v.addEventListener('timeupdate',()=>{if(Math.abs(v.currentTime-last)>3){last=v.currentTime;keep()}});v.addEventListener('pause',keep)}
+// Backup: header, salt, then length-prefixed AES-GCM records (details, data, details, data, ..., end).
+const num=i=>new TextEncoder().encode('oss'+i);
+const ready=()=>{const p=$('bkPw').value,m=$('bkMsg');if(busy)m.textContent='Wait for the current task to finish.';else if(locked||(pwData()&&!key))m.textContent='Unlock your saved sites first (Saved tab).';else if(p.length<8)m.textContent='Type a backup password of at least 8 characters.';else return p};
+$('bkOut').onclick=async()=>{const p=ready(),m=$('bkMsg');if(!p)return;busy=true;try{const salt=crypto.getRandomValues(new Uint8Array(16)),k=await kek(p,salt),out=['OSSB1',salt];let n=0;
+ const add=async b=>{const iv=crypto.getRandomValues(new Uint8Array(12)),c=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:num(n++)},k,await b.arrayBuffer());out.push(new Blob([new Uint32Array([c.byteLength]),iv,c]))};
+ for(const name of await sites()){const id=name.slice(6),cache=await caches.open(name),keys=(await cache.keys()).sort((a,b)=>b.url.endsWith('/meta.json')-a.url.endsWith('/meta.json'));m.textContent=`Packing ${out.length>2?'more':'your files'}...`;
+  for(const r of keys){const hit=await cache.match(r),x=hit.headers.get('X-Parts')&&hit.headers.get('X-Size');
+   await add(new Blob([JSON.stringify({id,path:r.url.slice(at(id,'').length),type:hit.headers.get('Content-Type'),x})]));
+   await add(hit.headers.get('X-Enc')?await openBlob(key,r.url,hit):await hit.blob())}}
+ await add(new Blob(['{"end":1}']));const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(out));a.download='offline-saver-backup.ossb';document.body.append(a);a.click();a.remove();try{localStorage.setItem('oss-bk',Date.now())}catch{}m.textContent='Backup made. Check that the file was saved.'}
+ catch(e){m.textContent='Backup failed: '+e.message}finally{busy=false}};
+$('bkIn').onclick=()=>{if(ready())$('bkFile').click()};
+$('bkFile').onchange=async()=>{const f=$('bkFile').files[0],p=ready(),m=$('bkMsg');$('bkFile').value='';if(!f||!p)return;busy=true;const added=new Set();try{
+ if(await f.slice(0,5).text()!=='OSSB1')throw new Error('this is not a backup file');
+ const k=await kek(p,new Uint8Array(await f.slice(5,21).arrayBuffer()));let off=21,n=0;
+ const next=async()=>{const len=new Uint32Array(await f.slice(off,off+4).arrayBuffer())[0],iv=await f.slice(off+4,off+16).arrayBuffer(),c=await f.slice(off+16,off+16+len).arrayBuffer();off+=16+len;
+  try{return new Blob([await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:num(n++)},k,c)])}catch{throw new Error('wrong password, or the file is damaged or incomplete')}};
+ const have=new Set(await sites());let skipped=new Set();
+ for(;;){const h=JSON.parse(await(await next()).text());if(h.end)break;const data=await next(),name='saved-'+h.id;if(have.has(name)){skipped.add(name);continue}
+  added.add(name);const cache=await caches.open(name),url=at(h.id,'')+h.path;m.textContent=`Restoring item ${added.size}...`;
+  if(h.x)await cache.put(url,new Response('',{headers:{'Content-Type':h.type,'X-Parts':'1','X-Size':h.x}}));else await putOne(cache,url,data,h.type)}
+ m.textContent=`Restored ${added.size}.`+(skipped.size?` ${skipped.size} already here were left as they are.`:'')}
+ catch(e){for(const name of added)await caches.delete(name);m.textContent='Import failed: '+e.message}finally{busy=false}};
+$('lockAfter').value=(()=>{try{return localStorage.getItem('oss-lock')}catch{}})()||'5';
+$('lockAfter').onchange=()=>{try{localStorage.setItem('oss-lock',$('lockAfter').value)}catch{}};
+let folder='';
+// Folder lists and the backup reminder, shared by the Saved and Videos tabs.
+async function overview(){const metas=[];if(!locked&&window.caches)for(const k of await sites()){const h=await readRec(at(k.slice(6),'meta.json'),k.slice(6));if(h)metas.push(await h.json())}
+ const names=[...new Set(metas.map(m=>m.folder).filter(Boolean))].sort();if(!names.includes(folder))folder='';
+ for(const s of[$('dirSaved'),$('dirVid')]){s.textContent='';s.append(new Option('All folders',''),...names.map(n=>new Option(n,n)));s.value=folder;s.hidden=!names.length}
+ let last=0;try{last=+localStorage.getItem('oss-bk')||0}catch{}const n=metas.filter(m=>m.date>last).length;
+ for(const p of[$('bkSaved'),$('bkVid')]){p.hidden=!n;p.firstChild.textContent=`${n} item${n===1?' is':'s are'} not backed up yet.`}}
+for(const s of[$('dirSaved'),$('dirVid')])s.onchange=()=>{folder=s.value;s.id==='dirVid'?showVideos():showSaved()};
+for(const b of document.querySelectorAll('.bkNow'))b.onclick=()=>{tab('set');$('bkPw').scrollIntoView({block:'center'});$('bkPw').focus()};
+const tab=v=>{for(const[k,id]of[['vid','vidView'],['get','getView'],['saved','savedView'],['set','setView']])$(id).hidden=k!==v;
+ for(const[k,id]of[['get','tabGet'],['saved','tabSaved'],['vid','tabVid'],['set','tabSet']])$(id).classList.toggle('on',k===v);
+ if(v==='saved'){$('lockNow').hidden=!(!locked&&pwData());showSaved()}if(v==='vid')showVideos();if(v==='set'){refreshSet();showUsage()}};
+$('tabGet').onclick=()=>tab('get');$('tabSaved').onclick=()=>tab('saved');$('tabSet').onclick=()=>tab('set');$('tabVid').onclick=()=>tab('vid');
 addEventListener('pageshow',()=>{if(!$('savedView').hidden)showSaved()});
 const prio=new Set();let cs={pages:new Map(),saved:new Map(),failed:new Set(),todo:[],seen:new Set(),html:new Map()},pickTimer;
 const pr=j=>prio.has(j.url)||j.fromPrio?1:0;
@@ -547,7 +605,7 @@ $('private').onchange=()=>{const on=$('private').checked;try{localStorage.setIte
 $('erase').onclick=async()=>{if(busy){$('pwMsg').textContent='Press Stop first.';return}
  if(pwData()&&!await check(prompt('Enter your password to erase everything:')||'')){$('pwMsg').textContent='Wrong password.';return}
  if(!confirm('Delete ALL saved sites and app settings?'))return;
- forget();try{localStorage.removeItem('private');localStorage.removeItem(PW)}catch{}key=null;locked=false;setState('open');for(const id of['url','relay','cookie','ua'])$(id).value='';$('log').textContent='';$('bar').value=0;dir=undefined;
+ forget();try{localStorage.removeItem('private');localStorage.removeItem(PW);localStorage.removeItem(POS);localStorage.removeItem('oss-bk')}catch{}key=null;locked=false;setState('open');for(const id of['url','relay','cookie','ua'])$(id).value='';$('log').textContent='';$('bar').value=0;dir=undefined;
  try{for(const k of await sites())await caches.delete(k);showSaved();$('status').textContent='Erased. Files saved to a computer folder are still there.';$('pwMsg').textContent='Erased.';refreshSet()}catch{$('status').textContent='Could not erase the saved site.'}};
 $('go').onclick=()=>run();
 async function run(resumeId){if(busy)return;if(!resumeId){extraJobs=[];reopen=null}if(inBrowser&&pwData()&&!key){tab('saved');$('status').textContent='Unlock your saved sites first, then press Download.';return}if($('private').checked)forget();else save();let url=$('url').value.trim();const limit=pre.size||$('nolimit').checked?Infinity:Number($('gb').value)*1e9;

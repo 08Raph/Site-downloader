@@ -3,6 +3,8 @@
 One repo, three ways to use it.
 
 ## What's new
+- **Folders and a backup reminder** in the Saved and Videos tabs.
+- **Videos tab, resume playback, upload progress, auto-lock choice, encrypted backup (Settings), and lighter video downloads.**
 - **Upload videos:** Saved tab > Upload video (mp4, m4v, mov, webm, mp3). They stay on this device, are never sent to GitHub, and are encrypted if you set a password. Play them or use Save to device.
 - **Two ways to rename a saved site:** Rename keeps the website address next to the name; Rename and hide website shows only your name.
 - **Video fixes:** large videos now play with a password on, and video servers that refused downloads get the site's name (paste the new worker.js into Cloudflare).
