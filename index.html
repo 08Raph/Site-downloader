@@ -150,7 +150,7 @@ const inBrowser=!window.showDirectoryPicker;
 async function browserFolder(id){
  const cache=await caches.open('saved-'+id);
  const make=prefix=>({getDirectoryHandle:async n=>make(prefix+n+'/'),
-  removeEntry:async n=>cache.delete(new URL(prefix+n,location.href).href),
+  removeEntry:async n=>cache.delete(new URL(prefix+n,location.href).href,{ignoreSearch:true}),
   getFileHandle:async n=>({createWritable:async()=>{let parts=[];return{write:async d=>parts.push(d),abort:async()=>{parts=[]},
    close:async()=>{const ext=n.split('.').pop(),type=Object.keys(EXT).find(k=>EXT[k]===ext)||({mov:'video/quicktime',m4v:'video/mp4',avif:'image/avif',pdf:'application/pdf'})[ext]||'application/octet-stream';
     await putRec(cache,new URL(prefix+n,location.href).href,new Blob(parts),type+(ext==='html'||ext==='css'?';charset=utf-8':''));parts=[]}}}})});
@@ -174,12 +174,21 @@ const unwrap=async p=>{const d=pwData();try{if(!d)return null;if(d.v!==2)return 
  return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb(d.iv)},await kek(p,unb(d.s)),unb(d.k)))}catch{return null}};
 const check=async p=>!!await unwrap(p);
 const useKey=async raw=>{key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt'])};
-async function readRec(url,id){const hit=await caches.match(url,{cacheName:'saved-'+id});if(!hit)return null;if(!hit.headers.get('X-Enc'))return hit;
+async function readRec(url,id){const hit=await caches.match(url,{cacheName:'saved-'+id});if(!hit)return null;
+ if(hit.headers.get('X-Parts')){const c=await caches.open('saved-'+id),p=await c.match(url+'?part=0');if(!p||(p.headers.get('X-Enc')&&!key))return null;return new Response(await pieces(c,key,url,0,+hit.headers.get('X-Size')-1),{headers:{'Content-Type':hit.headers.get('Content-Type')}})}
+ if(!hit.headers.get('X-Enc'))return hit;
  return key?new Response(await openBlob(key,url,hit),{headers:{'Content-Type':hit.headers.get('Content-Type')}}):null}
-async function putRec(cache,url,blob,type){if(!pwData())return cache.put(url,new Response(blob,{headers:{'Content-Type':type}}));
+async function putRec(cache,url,blob,type){if(!/^(video|audio)\//.test(type)||blob.size<=PIECE)return putOne(cache,url,blob,type);
+ for(let i=0;i*PIECE<blob.size;i++)await putOne(cache,url+'?part='+i,blob.slice(i*PIECE,(i+1)*PIECE),type);
+ await cache.put(url,new Response('',{headers:{'Content-Type':type,'X-Parts':'1','X-Size':String(blob.size)}}))}
+// Videos saved by an older version are one big file. Cut them into pieces the first time they are opened.
+async function splitOld(id){const cache=await caches.open('saved-'+id);for(const req of await cache.keys()){if(!VIDEO.test(req.url))continue;const hit=await cache.match(req);if(!hit||hit.headers.get('X-Parts'))continue;
+ const size=hit.headers.get('X-Enc')?+hit.headers.get('X-Size'):(await hit.clone().blob()).size;if(size<=PIECE)continue;
+ toast('Preparing a video (only needed once)...');const r=await readRec(req.url,id);if(r)await putRec(cache,req.url,await r.blob(),hit.headers.get('Content-Type'))}}
+async function putOne(cache,url,blob,type){if(!pwData())return cache.put(url,new Response(blob,{headers:{'Content-Type':type}}));
  if(!key)throw new Error('Saved sites are locked.');await cache.put(url,await sealRes(key,url,blob,type))}
 // Encrypts (on) or decrypts every saved file. Safe to run again if it was interrupted.
-async function recrypt(on){for(const name of await sites()){const cache=await caches.open(name);for(const req of await cache.keys()){const hit=await cache.match(req);if(!hit||!!hit.headers.get('X-Enc')===on)continue;
+async function recrypt(on){for(const name of await sites()){const cache=await caches.open(name);for(const req of await cache.keys()){const hit=await cache.match(req);if(!hit||hit.headers.get('X-Parts')||!!hit.headers.get('X-Enc')===on)continue;
  const type=hit.headers.get('Content-Type')||'application/octet-stream';
  await cache.put(req.url,on?await sealRes(key,req.url,await hit.blob(),type):new Response(await openBlob(key,req.url,hit),{headers:{'Content-Type':type}}))}}}
 async function unlock(p){let raw=await unwrap(p);if(!raw)return false;
@@ -240,7 +249,8 @@ function frameLoaded(f){let w,d,href;try{w=f.contentWindow;href=w.location.href;
  if(stack.length>1&&href===stack[stack.length-2])fwd.push(stack.pop());else if(href!==stack[stack.length-1]){if(fwd.length&&href===fwd[fwd.length-1])fwd.pop();else fwd=[];stack.push(href)}
  $('vback').disabled=stack.length<2;$('vfwd').disabled=!fwd.length;$('vtitle').textContent=d.title||viewTitle;
  d.querySelectorAll('a[target]').forEach(a=>a.target='_self');
- setTimeout(()=>{try{if(unblock(d,e=>e))toast('Removed a pop-up that was blocking this page.')}catch{}},300);
+ d.querySelectorAll('video').forEach((v,i)=>{if(i>1){v.preload='none';v.autoplay=false}});
+ setTimeout(()=>{try{if(d.getElementsByTagName('*').length<2500&&unblock(d,e=>e))toast('Removed a pop-up that was blocking this page.')}catch{}},300);
  if(hlOn)setTimeout(markMissing,0);
  d.addEventListener('click',e=>{if(hlOn&&hlTap(e,d,href))return;const a=e.target.closest&&e.target.closest('a[href]');if(a&&new URL(a.href,href).origin!==location.origin){e.preventDefault();
   let u;try{u=new URL(a.getAttribute('href'),href);u.hash='';u=u.href}catch{toast('That page was not saved offline.');return}
@@ -252,6 +262,7 @@ function askToast(t,label,act){const e=$('toast');e.textContent=t+' ';const b=do
 async function openSite(id,title){
  const hit=await readRec(at(id,'START_HERE.html'),id);if(!hit)return;
  const m=/url=([^"'>\s]+)/.exec(await hit.text()),first=m?new URL(m[1],at(id,'START_HERE.html')).href:at(id,'START_HERE.html');
+ try{await splitOld(id)}catch(e){toast('Could not prepare a video: '+e.message)}
  closeViewer();viewId=id;viewTitle=title;viewHost='';try{const mh=await readRec(at(id,'meta.json'),id);if(mh)viewHost=new URL((await mh.json()).url).host}catch{}$('vtitle').textContent=title;$('vback').disabled=true;
  const f=document.createElement('iframe');f.id='vframe';f.title='Saved website';f.onload=()=>frameLoaded(f);f.src=first;
  $('viewer').append(f);$('viewer').hidden=false;document.body.style.overflow='hidden'}
@@ -573,7 +584,7 @@ function unblock(D,to){const W=D.defaultView,B=D.body;if(!W||!B)return 0;const v
   const cover=Math.max(0,Math.min(r.right,vw)-Math.max(r.left,0))*Math.max(0,Math.min(r.bottom,vh)-Math.max(r.top,0))/(vw*vh),z=parseInt(s.zIndex)||0;
   const blur=/blur/.test(s.filter+' '+(s.backdropFilter||'')+' '+(s.webkitBackdropFilter||''));
   if(blur)(cover>=0.3?clear:small).push(e);
-  {const t0=(e.innerText||'').trim();if(t0.length&&t0.length<3000&&AB.test(t0.slice(0,1500))&&(/fixed|sticky/.test(s.position)||z>=100||(t0.length<600&&ABID.test((e.id||'')+' '+(typeof e.className==='string'?e.className:'')))||(cover>=0.3&&t0.length<Math.max(1500,bodyLen*0.3)))){kill.push(e);continue}}
+  {const t0=(e.textContent||'').length>20000?'':(e.innerText||'').trim();if(t0.length&&t0.length<3000&&AB.test(t0.slice(0,1500))&&(/fixed|sticky/.test(s.position)||z>=100||(t0.length<600&&ABID.test((e.id||'')+' '+(typeof e.className==='string'?e.className:'')))||(cover>=0.3&&t0.length<Math.max(1500,bodyLen*0.3)))){kill.push(e);continue}}
   if(cover<0.4||!(s.position==='fixed'||(s.position==='absolute'&&z>=100)))continue;
   const t=(e.innerText||'').trim();
   if(t.length<2){if(z>0&&(blur||(alpha(s.backgroundColor)>0&&alpha(s.backgroundColor)<1)))kill.push(e)}

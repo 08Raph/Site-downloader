@@ -14,3 +14,9 @@ async function openBlob(key,url,res,from=0,to){const box=await res.blob(),size=+
   const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:aad(url,i,size)},key,b.slice(12));
   parts.push(new Blob([data]))}
  return new Blob(parts).slice(from-first*CH,to+1-first*CH)}
+// Videos are stored as 4 MB pieces, so playing one never loads the whole file into memory.
+const PIECE=4*CH;
+async function pieces(cache,key,url,from,to){const first=Math.floor(from/PIECE),parts=[];
+ for(let i=first;i<=Math.floor(to/PIECE);i++){const u=url+'?part='+i,p=await cache.match(u);if(!p)throw new Error('part of this video is missing');
+  parts.push(p.headers.get('X-Enc')?await openBlob(key,u,p):await p.blob())}
+ return new Blob(parts).slice(from-first*PIECE,to+1-first*PIECE)}
